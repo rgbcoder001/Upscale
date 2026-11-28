@@ -2,6 +2,29 @@
 
 Every Upscale release, newest first. Each section is the release's notes from `.github/release-notes/`, as shown on GitHub and in the app's update banner.
 
+## v0.9.1
+
+**Every finished file is titled after its file name.** Before, Upscale kept the source's title, so a release name or the disc name from MakeMKV stayed on the file after an encode, and renaming the file didn't change it. Players and Jellyfin that show the title then showed the old one.
+
+**Windows: ready.** **macOS (Apple Silicon): ready.**
+
+#### What changes
+
+- **The title matches the file name** in every mode: upscale, encode, HandBrake, Tracks only and test clips. `Harbor Street S01E03.mkv` is titled `Harbor Street S01E03`.
+- **Renamed rips too.** Titles renamed in the Rip sheet are renamed before they're encoded, so they get the new name as their title.
+- **Fixing older files:** add them with **Tracks only**. That redoes the audio and subtitles, fixes the title and copies the video as it is. Pick the profile the show's other files used.
+
+#### Good to know
+
+- **Rip only** files keep the disc's title until they're encoded or run through Tracks only.
+
+#### Files
+
+- `Upscale_0.9.1_x64-setup.exe`: Windows installer (unsigned: SmartScreen may warn, More info → Run anyway).
+- `Upscale_0.9.1_aarch64.dmg`: macOS app (ad-hoc signed: right-click → Open the first time).
+- `upscale-cli.exe`, `upscale-cli-macos-arm64.tar.gz`: the command-line versions.
+- `latest.json`, `Upscale_0.9.1_aarch64.app.tar.gz`: used by the in-app updater.
+
 ## v0.9.0
 
 **Tracks only: match the audio and subtitles without a video encode.** For files whose picture is already fine but whose tracks don't match the rest of the library, Upscale can now redo just the audio and subtitles and copy the video as it is.
