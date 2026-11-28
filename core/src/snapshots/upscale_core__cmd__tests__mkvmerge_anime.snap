@@ -5,6 +5,8 @@ expression: strings(&args)
 [
   "--output",
   "C:\\k3wz\\upscaled\\demo_show1.partial.mkv",
+  "--title",
+  "Demo Show 1 The Arrival (2012)",
   "--colour-primaries",
   "0:1",
   "--colour-transfer-characteristics",
