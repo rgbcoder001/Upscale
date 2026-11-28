@@ -523,7 +523,7 @@ pub enum VideoFrom {
 
 /// mkvmerge: the video stream (+ colour tags), then the source's kept audio/subs/chapters/
 /// attachments, then the EAC3 companions. `tracks` is `None` for a video-only mux (HandBrake
-/// output, test clips).
+/// output, test clips). `title` becomes the file's title.
 #[allow(clippy::too_many_arguments)]
 pub fn mkvmerge_args(
     partial: &Path,
@@ -531,10 +531,14 @@ pub fn mkvmerge_args(
     from: VideoFrom,
     vc: &VideoColor,
     source: &Path,
+    title: &str,
     tracks: Option<(&TrackPlan, &[NewTrack], &Defaults)>,
 ) -> (Vec<OsString>, Vec<DefaultsNote>) {
     let mut a = os(["--output"]);
     a.push(partial.into());
+    // The title is the file's name: a release or disc name in the source's title would otherwise
+    // carry over
+    a.extend(os(["--title", title]));
     let mut notes = Vec::new();
     let video_id = match from {
         VideoFrom::Source(id) => id,
@@ -1022,6 +1026,7 @@ mod tests {
                 VideoFrom::Encoded,
                 &video_color(&demo_show(json!({})).1.src, false),
                 Path::new(SRC),
+                "Demo Show 1",
                 Some((&tp, &new_tracks, d)),
             );
             let args = strings(&args);
@@ -1055,11 +1060,13 @@ mod tests {
             VideoFrom::Source(3),
             &video_color(&demo_show(json!({})).1.src, false),
             Path::new(SRC),
+            "demo_show1",
             Some((&tp, &[], &source)),
         );
         let args = strings(&args);
+        assert_eq!(args[2..4], ["--title", "demo_show1"]);
         assert_eq!(
-            args[2..13],
+            args[4..15],
             [
                 "--video-tracks",
                 "3",
@@ -1116,6 +1123,7 @@ mod tests {
             VideoFrom::Encoded,
             &vc,
             Path::new(SRC),
+            "Demo Show 1 The Arrival (2012)",
             Some((tp, &new_tracks, &d)),
         );
         insta::assert_json_snapshot!("mkvmerge_anime", strings(&args));
@@ -1145,6 +1153,7 @@ mod tests {
             VideoFrom::Encoded,
             &vc,
             Path::new("s.mkv"),
+            "s",
             Some((tp, &new_tracks, &d)),
         );
         let args = strings(&args);
@@ -1183,6 +1192,7 @@ mod tests {
             VideoFrom::HandBrake,
             &vc,
             Path::new("s.mkv"),
+            "s",
             None,
         );
         assert_eq!(
@@ -1190,6 +1200,8 @@ mod tests {
             [
                 "--output",
                 "p.mkv",
+                "--title",
+                "s",
                 "--no-audio",
                 "--no-subtitles",
                 "--no-chapters",

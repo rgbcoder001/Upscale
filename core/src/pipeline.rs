@@ -1612,6 +1612,8 @@ impl RunEnv<'_> {
         let staged = mux_staging(video_out, base, partial);
         let mux_to = staged.as_deref().unwrap_or(partial);
         let mut temp_files = Vec::new();
+        // The finished file is named after the source (rips are renamed before they're encoded)
+        let title = p.file.stem();
         let (video_in, from) = if tracks_only {
             let id = p.tracks.as_ref().map_or(0, |t| t.video_id);
             (p.file.path.as_path(), cmd::VideoFrom::Source(id))
@@ -1623,7 +1625,7 @@ impl RunEnv<'_> {
         let mux_args = if test_mode {
             // Test clips are video-only: source audio/subs would be the wrong length
             ep.info("  Test clip: muxing video only.");
-            cmd::mkvmerge_args(mux_to, video_in, from, &vc, &p.file.path, None).0
+            cmd::mkvmerge_args(mux_to, video_in, from, &vc, &p.file.path, &title, None).0
         } else {
             // ── 4. tracks to keep (decided in the plan) ──
             let tp = p
@@ -1720,6 +1722,7 @@ impl RunEnv<'_> {
                 from,
                 &vc,
                 &p.file.path,
+                &title,
                 Some((tp, &new_tracks, &d)),
             );
             for n in notes {
