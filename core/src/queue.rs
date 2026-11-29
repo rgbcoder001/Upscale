@@ -91,6 +91,14 @@ pub fn default_keep_languages() -> Vec<String> {
     ["eng", "jpn", "spa"].map(String::from).into()
 }
 
+/// Why a job whose file is gone failed.
+fn missing_file_message(file: &Path) -> String {
+    format!(
+        "Couldn't read {}: it was moved or deleted. Remove this job, or Retry once the file is back.",
+        file.display()
+    )
+}
+
 /// What happens to the source after a checked encode; the Add sheet's choice for each job.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -796,6 +804,13 @@ impl Engine {
                 ) {
                     continue;
                 }
+                // A file deleted or moved while the app was closed would never be planned and
+                // stay Analysing; it fails with the reason instead, so it can be removed
+                if VideoFile::from_path(&j.file).is_err() {
+                    j.state = JobState::Failed;
+                    j.message = Some(missing_file_message(&j.file));
+                    continue;
+                }
                 if j.state == JobState::Queued {
                     j.state = JobState::Analysing;
                 }
@@ -810,12 +825,15 @@ impl Engine {
                 }
             }
         }
+        self.changed();
         for (group, input, options, files) in groups {
             let files: Vec<VideoFile> = files
                 .iter()
                 .filter_map(|f| VideoFile::from_path(f).ok())
                 .collect();
-            self.spawn_plan(group, input, files, options);
+            if !files.is_empty() {
+                self.spawn_plan(group, input, files, options);
+            }
         }
     }
 
@@ -922,6 +940,10 @@ impl Engine {
                                 j.state = JobState::Queued;
                                 queued.push(i);
                             }
+                        } else if j.state == JobState::Analysing {
+                            // Gone before it could be read: never left Analysing
+                            j.state = JobState::Failed;
+                            j.message = Some(missing_file_message(&j.file));
                         }
                     }
                     Err(e) => {
@@ -1136,9 +1158,18 @@ impl Engine {
         if let Some(j) = job
             && !has_plan(&j.group)
         {
-            self.update_job(id, |j| j.state = JobState::Analysing);
-            if let Ok(f) = VideoFile::from_path(&j.file) {
-                self.spawn_plan(j.group.clone(), j.input.clone(), vec![f], j.options.clone());
+            match VideoFile::from_path(&j.file) {
+                Ok(f) => {
+                    self.update_job(id, |j| j.state = JobState::Analysing);
+                    self.spawn_plan(j.group.clone(), j.input.clone(), vec![f], j.options.clone());
+                }
+                // Still gone: it fails again instead of analysing forever
+                Err(_) => {
+                    self.update_job(id, |j| {
+                        j.state = JobState::Failed;
+                        j.message = Some(missing_file_message(&j.file));
+                    });
+                }
             }
         }
         self.changed();
@@ -2535,9 +2566,13 @@ mod tests {
     #[test]
     fn a_restart_marks_running_jobs_interrupted() {
         let dir = tempfile::tempdir().unwrap();
+        // The file is there (one that's gone fails instead)
+        let mut running = job("a", JobState::Running);
+        running.file = dir.path().join("Show S01E01.mkv");
+        std::fs::write(&running.file, b"").unwrap();
         write_json(
             &dir.path().join("queue.json"),
-            &vec![job("a", JobState::Running), job("b", JobState::Done)],
+            &vec![running, job("b", JobState::Done)],
         )
         .unwrap();
         let (e, _) = engine(dir.path());
@@ -2990,6 +3025,33 @@ mod tests {
             e.update_job(id, |j| j.state = JobState::Analysing);
         }
         e
+    }
+
+    #[test]
+    fn jobs_whose_files_are_gone_fail_instead_of_analysing_forever() {
+        // Deleted while the app was closed: failed on startup, not replanned
+        let dir = tempfile::tempdir().unwrap();
+        let gone = dir.path().join("Show S01E01.mkv");
+        let mut saved = job("a", JobState::Queued);
+        saved.file = gone.clone();
+        write_json(&dir.path().join("queue.json"), &vec![saved]).unwrap();
+        let (e, _) = engine(dir.path());
+        let j = &e.snapshot().jobs[0];
+        assert_eq!(j.state, JobState::Failed);
+        assert!(j.message.as_deref().unwrap().contains("moved or deleted"));
+        // Retry while it's still gone fails it again
+        e.retry("a");
+        assert_eq!(e.snapshot().jobs[0].state, JobState::Failed);
+        e.remove("a").unwrap();
+        assert!(e.snapshot().jobs.is_empty());
+
+        // Gone while its group was being planned: the plan has no entry for it
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = ("ShowA/01.mkv", "ShowA/02.mkv");
+        let e = analysing(dir.path(), &[("a", "g", a), ("b", "g", b)]);
+        e.apply_plan("g", &[a.into(), b.into()], Ok(upscale_plan(a, &Map::new())));
+        let states: Vec<JobState> = e.snapshot().jobs.iter().map(|j| j.state).collect();
+        assert_eq!(states, [JobState::Queued, JobState::Failed]);
     }
 
     #[test]

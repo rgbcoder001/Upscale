@@ -72,9 +72,9 @@ export function canEdit(job: Job): boolean {
   return job.state === "queued" || job.state === "interrupted" || job.state === "skipped" || hasFailed(job);
 }
 
-/** Anything that isn't being worked on right now can be removed. */
+/** Anything but the running job can be removed; a job still being analysed is dropped. */
 export function canRemove(job: Job): boolean {
-  return job.state !== "running" && job.state !== "analysing";
+  return job.state !== "running";
 }
 
 /** 0–1 progress of a job's current video stage, or null when unknown. */
