@@ -11,6 +11,7 @@ describe("editing a job's options", () => {
       { Content: "live", SvtParams: withoutGrain(LIVE_SVT_PARAMS), DeleteSource: true, Vmaf: true },
       { Content: "anime-topaz", Frames: 720, Start: -1 },
       { Content: "live", TracksOnly: true, ReplaceSource: true, DefaultSubtitleLanguage: "eng" },
+      { Content: "live", TracksOnly: true, DropLossless: true },
       // No field for these: they travel through Advanced
       { Content: "anime", Temporal: true, SvtParams: "film-grain=8", Noise: 2, Frames: 240 },
     ];

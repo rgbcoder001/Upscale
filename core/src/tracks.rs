@@ -79,6 +79,9 @@ pub struct TrackPlan {
     /// The source's video track (Tracks only muxes it straight from the source).
     #[serde(skip)]
     pub video_id: i64,
+    /// Lossless tracks dropped because a DD+ track stands in for them (DropLossless).
+    #[serde(default)]
+    pub lossless_dropped: Vec<i64>,
 }
 
 impl TrackPlan {
@@ -91,6 +94,27 @@ impl TrackPlan {
         self.audio_tracks
             .iter()
             .filter(|t| !self.keep_audio.contains(&t.id))
+    }
+    /// DropLossless: drops the DTS, FLAC and PCM tracks a DD+ track stands in for, either the
+    /// companion made from them or a DD+ already in the file in their language (commentary
+    /// aside). TrueHD (Atmos too) is always kept: the DD+ made from it is plain 5.1.
+    pub fn drop_lossless(&mut self) {
+        let dd_plus_langs: Vec<&str> = self
+            .kept_audio()
+            .filter(|t| is_dd_plus(&t.codec) && !COMMENTARY.is_match(t.name()))
+            .map(|t| t.iso.as_str())
+            .collect();
+        let dropped: Vec<i64> = self
+            .kept_audio()
+            .filter(|t| hands_default_to_dd_plus(&t.codec))
+            .filter(|t| {
+                self.eac3.iter().any(|e| e.stream_index == t.id)
+                    || (!COMMENTARY.is_match(t.name()) && dd_plus_langs.contains(&t.iso.as_str()))
+            })
+            .map(|t| t.id)
+            .collect();
+        self.keep_audio.retain(|id| !dropped.contains(id));
+        self.lossless_dropped = dropped;
     }
     pub fn kept_subs(&self) -> impl Iterator<Item = &Track> {
         self.sub_tracks
@@ -218,6 +242,7 @@ pub fn plan_tracks(
             .iter()
             .find(|t| t.kind == "video")
             .map_or(0, |t| t.id),
+        lossless_dropped: Vec::new(),
     }
 }
 
@@ -781,6 +806,69 @@ mod tests {
         let p = plan_tracks(&tracks, &[], &langs(&["eng"]));
         let d = default_tracks(&p, &["eng"], AUTO, AUTO);
         assert_eq!((d.eac3, d.audio_id), (Some(0), None));
+    }
+
+    #[test]
+    fn drop_lossless_keeps_only_the_dd_plus() {
+        // DTS-HD and FLAC get DD+ companions and go; AAC and TrueHD Atmos stay
+        let tracks = [
+            mkv(0, "video", "AVC", "und", 0, None, false),
+            mkv(1, "audio", "DTS-HD Master Audio", "eng", 6, None, false),
+            mkv(2, "audio", "FLAC", "jpn", 2, None, false),
+            mkv(3, "audio", "AAC", "spa", 2, None, false),
+            mkv(4, "audio", "TrueHD Atmos", "fre", 8, None, false),
+        ];
+        let streams = [
+            stream(1, "dts", Some("DTS-HD MA"), 6, "eng", None),
+            stream(2, "flac", None, 2, "jpn", None),
+            stream(3, "aac", None, 2, "spa", None),
+            stream(4, "truehd", None, 8, "fre", None),
+        ];
+        let all = langs(&["eng", "jpn", "spa", "fre"]);
+        let mut p = plan_tracks(&tracks, &streams, &all);
+        assert_eq!(p.eac3.len(), 3);
+        p.drop_lossless();
+        assert_eq!(p.keep_audio, [3, 4]);
+        assert_eq!(p.lossless_dropped, [1, 2]);
+        let made: Vec<&str> = p.eac3.iter().map(|e| e.lang_code.as_str()).collect();
+        let d = default_tracks(&p, &made, "eng", AUTO);
+        assert_eq!(
+            (d.eac3, d.audio_id),
+            (Some(0), None),
+            "the English DD+ is default"
+        );
+
+        // Without it nothing changes
+        let p = plan_tracks(&tracks, &streams, &all);
+        assert_eq!(p.keep_audio, [1, 2, 3, 4]);
+        assert!(p.lossless_dropped.is_empty());
+
+        // Tracks only on a file that already has its DD+: the DTS goes, a DTS commentary
+        // (no DD+ of its own) stays
+        let tracks = [
+            mkv(1, "audio", "DTS-HD Master Audio", "eng", 6, None, false),
+            mkv(
+                2,
+                "audio",
+                "E-AC-3",
+                "eng",
+                6,
+                Some("English - DD+ 5.1"),
+                false,
+            ),
+            mkv(3, "audio", "DTS", "eng", 2, Some("Commentary"), false),
+        ];
+        let streams = [
+            stream(1, "dts", Some("DTS-HD MA"), 6, "eng", None),
+            stream(2, "eac3", None, 6, "eng", Some("English - DD+ 5.1")),
+            stream(3, "dts", None, 2, "eng", Some("Commentary")),
+        ];
+        let mut p = plan_tracks(&tracks, &streams, &langs(&["eng"]));
+        assert!(p.eac3.is_empty());
+        p.drop_lossless();
+        assert_eq!(p.keep_audio, [2, 3]);
+        let d = default_tracks(&p, &[], AUTO, AUTO);
+        assert_eq!(d.audio_id, Some(2));
     }
 
     #[test]

@@ -139,7 +139,16 @@ fn file_lines_into(b: &Batch, p: &FilePlan, lines: &mut Vec<String>) {
         .kept_audio()
         .map(|t| format!("#{} '{}'", t.id, t.new_name.as_deref().unwrap_or("")))
         .collect();
-    let drop_a: Vec<String> = tp.dropped_audio().map(track_label).collect();
+    let drop_a: Vec<String> = tp
+        .dropped_audio()
+        .map(|t| {
+            let mut l = track_label(t);
+            if tp.lossless_dropped.contains(&t.id) {
+                l.push_str(" (lossless, DD+ instead)");
+            }
+            l
+        })
+        .collect();
     let mut audio = format!("  Audio:     keep {}", keep_a.join("; "));
     if !drop_a.is_empty() {
         audio.push_str(&format!(" | drop {}", drop_a.join("; ")));

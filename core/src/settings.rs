@@ -53,6 +53,7 @@ pub const FILE_KEYS: &[&str] = &[
     "ReplaceSource",
     "Vmaf",
     "TracksOnly",
+    "DropLossless",
 ];
 
 /// Keys only a job option can set (script parameters that a settings file can't).
@@ -153,6 +154,8 @@ pub struct Settings {
     /// Tracks only: the audio and subtitles get the usual treatment (languages kept, DD+
     /// companions, names, defaults and order) and the video is copied as it is, not encoded.
     pub tracks_only: bool,
+    /// Drop the DTS, FLAC and PCM audio once a DD+ track stands in for it (TrueHD stays).
+    pub drop_lossless: bool,
     /// DeleteSource, and the finished file takes the source's place (its folder, `<stem>.mkv`).
     pub replace_source: bool,
     /// Where the finished file goes instead of the output folder (a ripped title's library
@@ -201,6 +204,7 @@ impl Default for Settings {
             delete_source: false,
             vmaf: false,
             tracks_only: false,
+            drop_lossless: false,
             replace_source: false,
             output_dir: None,
             source_is_rip: false,
@@ -335,6 +339,7 @@ impl Settings {
             "DeleteSource" => self.delete_source = as_bool(v)?,
             "Vmaf" => self.vmaf = as_bool(v)?,
             "TracksOnly" => self.tracks_only = as_bool(v)?,
+            "DropLossless" => self.drop_lossless = as_bool(v)?,
             "ReplaceSource" => self.replace_source = as_bool(v)?,
             "SourceIsRip" => self.source_is_rip = as_bool(v)?,
             "OutputDir" => {

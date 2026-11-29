@@ -7,6 +7,8 @@ import {
   defaultForm,
   englishDefaults,
   formFromOptions,
+  LOSSLESS_HINT,
+  LOSSLESS_LABELS,
   ORIGINAL_LABELS,
   usesTopaz,
 } from "./options";
@@ -29,6 +31,8 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
 export interface AddDefaults {
   profile: ProfileId;
   original: OriginalFile;
+  /** Settings' choice for lossless audio. */
+  dropLossless?: boolean;
 }
 
 /**
@@ -38,7 +42,7 @@ export interface AddDefaults {
 export function AddSheet({ paths, defaults, edit }: { paths: string[]; defaults: AddDefaults; edit?: EditTarget }) {
   const close = () => (edit ? useQueue.getState().setPendingEdit(null) : useQueue.getState().setPendingAdd(null));
   const [form, setForm] = useState<AddForm>(() =>
-    edit ? formFromOptions(edit.options, defaults.profile) : defaultForm(defaults.profile, defaults.original),
+    edit ? formFromOptions(edit.options, defaults.profile) : defaultForm(defaults.profile, defaults.original, defaults.dropLossless ?? false),
   );
   const [showOptions, setShowOptions] = useState(edit != null);
   const title = edit ? "Edit options" : "Add to queue";
@@ -110,6 +114,18 @@ export function AddSheet({ paths, defaults, edit }: { paths: string[]; defaults:
                   {ORIGINAL_LABELS[o]}
                 </option>
               ))}
+            </select>
+          </Field>
+        </div>
+        <div className="mt-3">
+          <Field label="Lossless audio" hint={`${LOSSLESS_HINT} The default is in Settings.`}>
+            <select
+              className={input}
+              value={form.dropLossless ? "drop" : "keep"}
+              onChange={(e) => set("dropLossless", e.target.value === "drop")}
+            >
+              <option value="keep">{LOSSLESS_LABELS.keep}</option>
+              <option value="drop">{LOSSLESS_LABELS.drop}</option>
             </select>
           </Field>
         </div>

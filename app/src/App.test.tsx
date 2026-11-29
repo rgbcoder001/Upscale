@@ -119,6 +119,33 @@ describe("App", () => {
     settings.mockRestore();
   });
 
+  it("lossless audio starts from the Settings default and can be kept for one add", async () => {
+    const settings = vi.spyOn(api, "settings").mockResolvedValue({
+      outputDir: "D:\\h2tj",
+      toolsDir: "D:\\qv7x",
+      lastProfile: "live",
+      dropLossless: true,
+    });
+    const add = vi.spyOn(api, "add").mockResolvedValue(1);
+    render(<App />);
+    act(() => useQueue.getState().setPendingAdd(["C:\\k3wz\\Show"]));
+    await screen.findByRole("dialog", { name: "Add to queue" });
+    const lossless = screen.getByRole("combobox", { name: /^Lossless audio/ });
+    expect(lossless).toHaveValue("drop");
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await act(async () => {});
+    expect(add.mock.calls[0][1]).toEqual({ Content: "live", DropLossless: true });
+
+    act(() => useQueue.getState().setPendingAdd(["C:\\k3wz\\Other"]));
+    await screen.findByRole("dialog", { name: "Add to queue" });
+    fireEvent.change(screen.getByRole("combobox", { name: /^Lossless audio/ }), { target: { value: "keep" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    await act(async () => {});
+    expect(add.mock.calls[1][1]).toEqual({ Content: "live" });
+    settings.mockRestore();
+    add.mockRestore();
+  });
+
   it("tracks only hides the video settings and adds the files with TracksOnly", async () => {
     const add = vi.spyOn(api, "add").mockResolvedValue(1);
     render(<App />);

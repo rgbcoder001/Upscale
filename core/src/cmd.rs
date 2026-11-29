@@ -1010,6 +1010,7 @@ mod tests {
             audio_fallback: false,
             eac3: vec![],
             video_id: 0,
+            lossless_dropped: vec![],
         };
         let new_tracks: Vec<NewTrack> = ["spa", "eng"]
             .iter()

@@ -1648,6 +1648,8 @@ impl RunEnv<'_> {
                     .unwrap_or_default();
                 let to = if keep {
                     format!(" -> '{}'", t.new_name.as_deref().unwrap_or(""))
+                } else if tp.lossless_dropped.contains(&t.id) {
+                    " (lossless; the DD+ track stands in for it)".to_string()
                 } else {
                     String::new()
                 };

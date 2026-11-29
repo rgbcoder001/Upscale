@@ -47,6 +47,9 @@ pub struct AppSettings {
     pub use_system_tools: bool,
     /// What the Add sheet starts with for the original file (`DeleteSource` / `ReplaceSource`).
     pub original_file: OriginalFile,
+    /// What new jobs start with for lossless audio: drop DTS, FLAC and PCM once a DD+ track
+    /// stands in for them (`DropLossless`), or keep them.
+    pub drop_lossless: bool,
     /// Jellyfin library folders ripped discs go into.
     pub library_folders: Vec<LibraryFolder>,
     /// TMDB "API Read Access Token" for name suggestions; empty = names are typed by hand.
@@ -149,6 +152,7 @@ impl Default for AppSettings {
             temp_dir: None,
             use_system_tools: !cfg!(windows),
             original_file: OriginalFile::Keep,
+            drop_lossless: false,
             library_folders: Vec::new(),
             tmdb_token: String::new(),
             keep_languages: default_keep_languages(),
@@ -2762,6 +2766,10 @@ mod tests {
         assert_eq!(s.original_file, OriginalFile::Keep);
         let s: AppSettings = serde_json::from_str(r#"{"originalFile": "delete"}"#).unwrap();
         assert_eq!(s.original_file, OriginalFile::Delete);
+        assert!(
+            !s.drop_lossless,
+            "lossless audio is kept unless Settings says otherwise"
+        );
         // 0.2 settings get the rip defaults
         assert_eq!(s.keep_languages, ["eng", "jpn", "spa"]);
         assert!(s.library_folders.is_empty() && s.tmdb_token.is_empty());
