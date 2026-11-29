@@ -2,6 +2,49 @@
 
 Every Upscale release, newest first. Each section is the release's notes from `.github/release-notes/`, as shown on GitHub and in the app's update banner.
 
+## v0.10.0
+
+**Drop lossless audio once its DD+ track is made.** DTS, DTS-HD, FLAC and PCM tracks can now be dropped as soon as a DD+ track stands in for them, so files don't carry the same audio twice. Keeping them is still an option.
+
+**Windows: ready.** **macOS (Apple Silicon): ready.**
+
+#### Lossless audio
+
+- **Settings → New jobs → Lossless audio** sets the default: **Keep** (the default after updating) or **Drop once the DD+ track is made**.
+- **The Add sheet** shows the same choice under Original file, starting from the Settings default, so one folder or file can keep its lossless audio. Edit options keeps the choice.
+- **The Rip sheet** has a matching checkbox, also starting from Settings.
+
+#### What's dropped
+
+- **DTS, DTS-HD, FLAC and PCM** tracks, but only once a DD+ track stands in for them in that language. That's either the DD+ made from them during the job or a DD+ already in the file, as with Tracks only on a file Upscale made before.
+- **TrueHD and Atmos are always kept.** The DD+ made from them is plain 5.1, so dropping them would lose the Atmos channels.
+- **A commentary track** without its own DD+ is kept.
+- The plan and the episode log say why each track was dropped, for example `Audio #1 DTS [eng] -- drop (lossless; the DD+ track stands in for it)`.
+- On the command line and in `upscale-settings.json`, the setting is `DropLossless`, for example `--set DropLossless=true`.
+
+#### Cleaning up a library
+
+Tracks only with Lossless audio set to Drop redoes a file's tracks without encoding the video:
+- the DD+ track becomes the default audio,
+- lossless copies are dropped,
+- tracks are renamed, and
+- the title is set from the file name.
+
+#### Files
+
+- `Upscale_0.10.0_x64-setup.exe`: Windows installer (unsigned: SmartScreen may warn, More info → Run anyway).
+- `Upscale_0.10.0_aarch64.dmg`: macOS app (ad-hoc signed: right-click → Open the first time).
+- `upscale-cli.exe`, `upscale-cli-macos-arm64.tar.gz`: the command-line versions.
+- `latest.json`, `Upscale_0.10.0_aarch64.app.tar.gz`: used by the in-app updater.
+
+#### Screenshot
+
+This is a mock-up: the real interface, with an invented show.
+
+**A season added with Tracks only, dropping lossless audio**
+
+![The Add to queue sheet for D:\Shows\Harbor Street\Season 2 with the Live action profile, Tracks only ticked, Original file set to Keep and Lossless audio set to Drop once the DD+ track is made](https://raw.githubusercontent.com/rgbcoder001/Upscale/main/.github/release-notes/images/v0.10.0/lossless-audio.png)
+
 ## v0.9.1
 
 **Every finished file is titled after its file name.** Before, Upscale kept the source's title, so a release name or the disc name from MakeMKV stayed on the file after an encode, and renaming the file didn't change it. Players and Jellyfin that show the title then showed the old one.
