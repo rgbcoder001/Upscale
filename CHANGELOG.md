@@ -2,6 +2,29 @@
 
 Every Upscale release, newest first. Each section is the release's notes from `.github/release-notes/`, as shown on GitHub and in the app's update banner.
 
+## v0.10.1
+
+**Jobs whose files are gone no longer get stuck on Analysing.** If a queued file was deleted or moved while Upscale was closed, its job stayed on Analysing forever and couldn't be removed.
+
+**Windows: ready.** **macOS (Apple Silicon): ready.**
+
+#### What changes
+
+- **Missing files fail with the reason.** At startup, a waiting job whose file is gone shows **Failed** with the message `Couldn't read … it was moved or deleted. Remove this job, or Retry once the file is back.` The same happens when a file disappears while its folder is being analysed.
+- **Retry** on such a job fails it again while the file is still missing. Once the file is back, Retry analyses it as usual.
+- **Analysing jobs can be removed** from the row, the right-click menu and the bar for several selected jobs. Only the running job can't be removed.
+
+#### Good to know
+
+- After updating, jobs that were already stuck turn **Failed** the first time Upscale starts, so they can be removed.
+
+#### Files
+
+- `Upscale_0.10.1_x64-setup.exe`: Windows installer (unsigned: SmartScreen may warn, More info → Run anyway).
+- `Upscale_0.10.1_aarch64.dmg`: macOS app (ad-hoc signed: right-click → Open the first time).
+- `upscale-cli.exe`, `upscale-cli-macos-arm64.tar.gz`: the command-line versions.
+- `latest.json`, `Upscale_0.10.1_aarch64.app.tar.gz`: used by the in-app updater.
+
 ## v0.10.0
 
 **Drop lossless audio once its DD+ track is made.** DTS, DTS-HD, FLAC and PCM tracks can now be dropped as soon as a DD+ track stands in for them, so files don't carry the same audio twice. Keeping them is still an option.
