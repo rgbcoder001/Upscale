@@ -385,8 +385,8 @@ const JobRow = memo(function JobRow({
   const selected = useQueue((s) => s.selectedId === job.id || (s.checked.length > 1 && s.checked.includes(job.id)));
   const f = fraction(job);
   const p = job.progress;
-  // A waiting or ripping disc title can be removed: that title is skipped or stopped
-  const idle = job.state !== "running" && job.state !== "analysing";
+  // A waiting, analysing or ripping job can be removed: a ripping title is skipped or stopped
+  const idle = canRemove(job);
   const rf = ripFraction(job);
   const size = sizeSummary(job);
   return (

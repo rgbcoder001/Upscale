@@ -1,12 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { buildOptions, defaultForm, withoutGrain } from "../queue/options";
 import type { Job } from "./api";
-import { bytes, duration, overall, percentChange, ripFraction, ripText, savedText, savings, sizeSummary, statusLabel } from "./format";
+import { bytes, canRemove, duration, overall, percentChange, ripFraction, ripText, savedText, savings, sizeSummary, statusLabel } from "./format";
 
 const job = (state: Job["state"], extra: Partial<Job> = {}): Job =>
   ({ id: state, file: "", name: "", group: "", input: "", options: {}, state, plan: [], ...extra }) as Job;
 
 describe("format", () => {
+  it("only the running job can't be removed", () => {
+    expect(canRemove(job("running"))).toBe(false);
+    // A job stuck analysing (its file gone) must still be removable
+    for (const s of ["analysing", "queued", "failed", "ripping", "done"] as const) expect(canRemove(job(s))).toBe(true);
+  });
+
   it("shows a measured VMAF with Done", () => {
     expect(statusLabel(job("done", { vmaf: 95.43 }))).toBe("Done · VMAF 95.4");
     expect(statusLabel(job("done"))).toBe("Done");
