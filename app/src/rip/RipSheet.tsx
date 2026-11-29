@@ -27,6 +27,8 @@ export interface RipDefaults {
   folders: LibraryFolder[];
   languages: string[];
   profile: ProfileId;
+  /** Settings' choice for lossless audio. */
+  dropLossless?: boolean;
   /** MakeMKV may rip: registered or in its trial. */
   canRip: boolean;
 }
@@ -64,6 +66,7 @@ export function RipSheet({ disc, choice, defaults }: { disc: Disc; choice: DiscC
   const [langs, setLangs] = useState(() => new Set(defaults.languages.filter((l) => present.some((p) => p.code === l))));
   const [keepAll, setKeepAll] = useState(false);
   const [ripOnly, setRipOnly] = useState(false);
+  const [dropLossless, setDropLossless] = useState(defaults.dropLossless ?? false);
   const [profile, setProfile] = useState<ProfileId>(defaults.profile);
 
   const yearNum = /^\d{4}$/.test(year) ? Number(year) : null;
@@ -177,7 +180,7 @@ export function RipSheet({ disc, choice, defaults }: { disc: Disc; choice: DiscC
           target: nameOf(p.index) ?? "",
           bytes: titleOf(p.index)?.bytes ?? 0,
         })),
-        options: { Content: profile, KeepLanguages: keep },
+        options: { Content: profile, KeepLanguages: keep, ...(dropLossless ? { DropLossless: true } : {}) },
         ripOnly,
       });
       close();
@@ -425,6 +428,19 @@ export function RipSheet({ disc, choice, defaults }: { disc: Disc; choice: DiscC
             })}
           </div>
         </section>
+
+        <label className="mt-3 flex items-start gap-2 text-sm">
+          <input
+            type="checkbox"
+            className="mt-0.5"
+            checked={dropLossless}
+            onChange={(e) => setDropLossless(e.target.checked)}
+          />
+          <span>
+            Drop lossless audio once the DD+ track is made
+            <span className="block text-xs text-neutral-500">DTS, DTS-HD, FLAC and PCM tracks are dropped once their DD+ track is made (or already in the file). TrueHD and Atmos are always kept. The default is in Settings.</span>
+          </span>
+        </label>
 
         <section className="mt-4" aria-label="Profile">
           <span className={label}>Profile</span>

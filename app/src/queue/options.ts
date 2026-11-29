@@ -24,6 +24,11 @@ export const ORIGINAL_LABELS: Record<OriginalFile, string> = {
   replace: "Replace with the new file",
 };
 
+/** The lossless-audio choices, as the Add sheet, Rip sheet and Settings show them. */
+export const LOSSLESS_LABELS = { keep: "Keep", drop: "Drop once the DD+ track is made" } as const;
+export const LOSSLESS_HINT =
+  "DTS, DTS-HD, FLAC and PCM tracks are dropped once their DD+ track is made (or already in the file). TrueHD and Atmos are always kept.";
+
 export interface AddForm {
   profile: ProfileId;
   /** Tracks only: audio and subtitles redone, the video copied as it is (no encode). */
@@ -41,13 +46,15 @@ export interface AddForm {
   resumable: boolean;
   /** After a checked encode: keep the source, delete it, or put the new file in its place. */
   original: OriginalFile;
+  /** Drop DTS, FLAC and PCM audio once its DD+ track exists (TrueHD stays). */
+  dropLossless: boolean;
   /** Measure VMAF after the encode (encode-only jobs). */
   vmaf: boolean;
   /** Extra settings as a JSON object, for power users. */
   advanced: string;
 }
 
-export function defaultForm(profile: ProfileId, original: OriginalFile = "keep"): AddForm {
+export function defaultForm(profile: ProfileId, original: OriginalFile = "keep", dropLossless = false): AddForm {
   return {
     profile,
     tracksOnly: false,
@@ -62,6 +69,7 @@ export function defaultForm(profile: ProfileId, original: OriginalFile = "keep")
     testClip: false,
     resumable: true,
     original,
+    dropLossless,
     vmaf: false,
     advanced: "",
   };
@@ -130,6 +138,10 @@ export function formFromOptions(options: Record<string, unknown>, fallback: Prof
     f.original = "delete";
     delete o.DeleteSource;
   }
+  if (o.DropLossless === true) {
+    f.dropLossless = true;
+    delete o.DropLossless;
+  }
   if (o.Vmaf === true) {
     f.vmaf = true;
     delete o.Vmaf;
@@ -171,6 +183,7 @@ export function buildOptions(f: AddForm): Record<string, unknown> {
   if (video && !f.resumable) o.ResumableEncoding = false;
   if (f.original === "delete") o.DeleteSource = true;
   if (f.original === "replace") o.ReplaceSource = true;
+  if (f.dropLossless) o.DropLossless = true;
   if (video && f.vmaf) o.Vmaf = true;
   if (video && f.testClip) {
     o.Frames = 720;

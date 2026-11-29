@@ -52,6 +52,7 @@ describe("Rip sheet", () => {
 
     // Rip sends the ticked titles in order, each with its library file, the profile and languages
     const start = vi.spyOn(api, "ripStart").mockResolvedValue(undefined);
+    fireEvent.click(within(sheet).getByRole("checkbox", { name: /Drop lossless audio/ }));
     fireEvent.click(within(sheet).getByRole("button", { name: "Rip 3 titles" }));
     expect(start).toHaveBeenCalledTimes(1);
     const request = start.mock.calls[0][0];
@@ -61,7 +62,7 @@ describe("Rip sheet", () => {
       [4, "Show Alpha S01E10.mkv"],
     ]);
     expect(request.titles[0].bytes).toBeGreaterThan(0);
-    expect(request.options).toEqual({ Content: "anime-av1", KeepLanguages: ["all"] });
+    expect(request.options).toEqual({ Content: "anime-av1", KeepLanguages: ["all"], DropLossless: true });
     expect(await screen.findByRole("button", { name: "Add files" })).toBeInTheDocument();
     expect(screen.queryByRole("dialog", { name: "Rip disc" })).toBeNull();
   });

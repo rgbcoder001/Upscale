@@ -298,11 +298,11 @@ pub fn prepare_files(
     for (file, probe) in videos.into_iter().zip(probed) {
         let mut p = plan_file(&resolved, model, file, probe.src?, &analyzer);
         if p.route != Route::Skip {
-            p.tracks = Some(plan_tracks(
-                &probe.tracks?,
-                &probe.audio?,
-                &s.keep_languages,
-            ));
+            let mut tp = plan_tracks(&probe.tracks?, &probe.audio?, &s.keep_languages);
+            if s.drop_lossless {
+                tp.drop_lossless();
+            }
+            p.tracks = Some(tp);
         }
         plans.push(p);
     }

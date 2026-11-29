@@ -100,6 +100,8 @@ export interface AppSettings {
   useSystemTools?: boolean;
   /** What the Add sheet starts with for the original file. */
   originalFile?: OriginalFile;
+  /** What new jobs start with: drop DTS, FLAC and PCM once their DD+ track exists. */
+  dropLossless?: boolean;
   /** Jellyfin library folders ripped discs go into. */
   libraryFolders?: LibraryFolder[];
   /** TMDB API Read Access Token; empty = names are typed by hand. */

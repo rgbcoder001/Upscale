@@ -87,7 +87,11 @@ export default function App() {
       if (current) {
         setAddDefaults({
           paths: pendingAdd,
-          defaults: { profile: s?.lastProfile ?? "anime-topaz", original: s?.originalFile ?? "keep" },
+          defaults: {
+            profile: s?.lastProfile ?? "anime-topaz",
+            original: s?.originalFile ?? "keep",
+            dropLossless: s?.dropLossless ?? false,
+          },
         });
       }
     });
@@ -109,6 +113,7 @@ export default function App() {
             folders: s?.libraryFolders ?? [],
             languages: s?.keepLanguages ?? ["eng", "jpn", "spa"],
             profile: s?.lastProfile ?? "anime-topaz",
+            dropLossless: s?.dropLossless ?? false,
             canRip: status.state !== "expired",
           },
         });

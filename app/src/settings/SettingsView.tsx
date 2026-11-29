@@ -9,7 +9,7 @@ import {
   type OriginalFile,
   type ToolStatus,
 } from "../lib/api";
-import { ORIGINAL_LABELS } from "../queue/options";
+import { LOSSLESS_HINT, LOSSLESS_LABELS, ORIGINAL_LABELS } from "../queue/options";
 import { UpdatesSection } from "./Updates";
 
 const input =
@@ -119,6 +119,23 @@ export function SettingsView() {
               </select>
               <p className="mt-0.5 text-xs text-neutral-500">
                 What the Add sheet starts with. You can still change it for each folder or file you add.
+              </p>
+            </div>
+            <div>
+              <label className="block text-sm text-neutral-600 dark:text-neutral-300" htmlFor="lossless-audio">
+                Lossless audio
+              </label>
+              <select
+                id="lossless-audio"
+                className={`${input} mt-1 w-full max-w-xs`}
+                value={settings.dropLossless ? "drop" : "keep"}
+                onChange={(e) => setSettings({ ...settings, dropLossless: e.target.value === "drop" })}
+              >
+                <option value="keep">{LOSSLESS_LABELS.keep}</option>
+                <option value="drop">{LOSSLESS_LABELS.drop}</option>
+              </select>
+              <p className="mt-0.5 text-xs text-neutral-500">
+                {LOSSLESS_HINT} What the Add and Rip sheets start with; you can change it for each add or rip.
               </p>
             </div>
             <h2 className="pt-4 text-base font-semibold">Encoding</h2>
