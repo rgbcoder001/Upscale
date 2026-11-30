@@ -473,7 +473,13 @@ pub fn parse_packet_count(text: &str) -> Option<u64> {
 }
 
 pub fn eac3_args(src: &Path, e: &Eac3, out: &Path) -> Vec<OsString> {
-    let mut a = os(["-y", "-v", "error", "-stats", "-i"]);
+    let mut a = os(["-y", "-v", "error", "-stats"]);
+    // A 7.1 TrueHD track carries the studio's own 5.1 mix, with levels set so it doesn't clip:
+    // the decoder hands that over. `-ac 6` below folds whatever else has more than 6 channels
+    if e.channels > 6 && crate::tracks::is_truehd(&e.codec) {
+        a.extend(os(["-downmix", "5.1(side)"]));
+    }
+    a.push("-i".into());
     a.push(src.into());
     a.extend(os([
         "-map".to_string(),
@@ -739,6 +745,35 @@ pub fn compare_args(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn seven_one_truehd_uses_its_own_5_1_mix() {
+        let args = |codec: &str, channels: i64| {
+            let e = Eac3 {
+                stream_index: 1,
+                codec: codec.into(),
+                channels,
+                out_channels: channels.min(6),
+                bitrate: "960k",
+                lang_code: "eng".into(),
+                name: "English - DD+ 5.1".into(),
+            };
+            eac3_args(Path::new("in.mkv"), &e, Path::new("out.eac3"))
+                .iter()
+                .map(|x| x.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        // The decoder's own 5.1 for TrueHD, before the input it applies to
+        assert!(args("TrueHD Atmos", 8).contains("-downmix 5.1(side) -i in.mkv"));
+        assert!(args("TrueHD", 8).ends_with("-ac 6 out.eac3"));
+        // DTS-HD has no such mix in ffmpeg: folded by -ac 6 alone
+        let dts = args("DTS-HD Master Audio", 8);
+        assert!(!dts.contains("-downmix") && dts.contains("-ac 6"));
+        // 5.1 TrueHD needs neither
+        let five = args("TrueHD", 6);
+        assert!(!five.contains("-downmix") && !five.contains("-ac"));
+    }
 
     #[test]
     fn vmaf_command_and_score() {
