@@ -271,7 +271,7 @@ pub fn subtitle_track_name(iso: &str, source_name: Option<&str>, forced: bool) -
 }
 
 /// mkvmerge's codec names for Dolby TrueHD: `TrueHD`, `TrueHD Atmos`.
-fn is_truehd(codec: &str) -> bool {
+pub(crate) fn is_truehd(codec: &str) -> bool {
     codec.to_ascii_lowercase().contains("truehd")
 }
 
