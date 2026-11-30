@@ -29,6 +29,11 @@ use crate::{Error, ProfileId, Result};
 
 /// How often an otherwise finished queue looks again at episodes another computer claimed.
 const CLAIM_RECHECK: Duration = Duration::from_secs(60);
+/// How often a queue held up by a drive that's out of reach looks again.
+const DRIVE_RECHECK: Duration = Duration::from_secs(15);
+/// How long a look at a drive may take before it counts as out of reach (a dropped network
+/// share can hang a file open for a long time).
+const DRIVE_TIMEOUT: Duration = Duration::from_secs(20);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -91,12 +96,66 @@ pub fn default_keep_languages() -> Vec<String> {
     ["eng", "jpn", "spa"].map(String::from).into()
 }
 
-/// Why a job whose file is gone failed.
+/// Why a job whose file is gone failed: its drive is out of reach, or the file was moved.
 fn missing_file_message(file: &Path) -> String {
+    let root = drive_root(file);
+    if std::fs::metadata(&root).is_err() {
+        return format!(
+            "Couldn't reach {}, the drive this file is on. Retry once it's back.",
+            root.display()
+        );
+    }
     format!(
         "Couldn't read {}: it was moved or deleted. Remove this job, or Retry once the file is back.",
         file.display()
     )
+}
+
+/// The drive `path` is on: `C:\`, `Z:\`, `\\server\share\`, or `/Volumes/<name>` on macOS.
+fn drive_root(path: &Path) -> PathBuf {
+    let mut parts = path.components();
+    if let (Some(std::path::Component::RootDir), Some(top), Some(name)) =
+        (parts.next(), parts.next(), parts.next())
+        && top.as_os_str() == "Volumes"
+    {
+        return Path::new("/Volumes").join(name);
+    }
+    path.ancestors().last().unwrap_or(path).to_path_buf()
+}
+
+/// The drive of a job's source or output folder when it's out of reach: an unplugged disk or a
+/// dropped network share. A file deleted from a drive that's there is not a drive problem.
+fn unreachable_drive(file: &Path, out_dir: &Path) -> Option<PathBuf> {
+    use std::io::Read;
+    let readable = std::fs::File::open(file)
+        .and_then(|mut f| f.read(&mut [0u8; 1]))
+        .is_ok();
+    [(file, !readable), (out_dir, true)]
+        .into_iter()
+        .filter(|(_, check)| *check)
+        .map(|(path, _)| drive_root(path))
+        .find(|root| std::fs::metadata(root).is_err())
+}
+
+/// `unreachable_drive` off the async threads; a look that hangs counts as out of reach.
+async fn drive_gone(file: &Path, out_dir: &Path) -> Option<PathBuf> {
+    let (f, o) = (file.to_path_buf(), out_dir.to_path_buf());
+    let look = tokio::task::spawn_blocking(move || unreachable_drive(&f, &o));
+    match tokio::time::timeout(DRIVE_TIMEOUT, look).await {
+        Ok(Ok(gone)) => gone,
+        Ok(Err(_)) => None,
+        Err(_) => Some(drive_root(file)),
+    }
+}
+
+/// How a wait for the next job's drives ended.
+enum DriveWait {
+    /// Nothing was out of reach.
+    Ready,
+    /// Something was, and now isn't (or the job was removed meanwhile): pick the next job again.
+    Back,
+    /// The queue was cancelled or told to stop.
+    Stopped,
 }
 
 /// What happens to the source after a checked encode; the Add sheet's choice for each job.
@@ -2119,6 +2178,41 @@ impl Engine {
         Ok((set, vpy, prepared))
     }
 
+    /// Holds the queue while job `id`'s source or output drive is out of reach, so a dropped
+    /// network share doesn't fail every job left: it carries on once the drive is back.
+    async fn wait_for_drives(
+        &self,
+        control: &Control,
+        id: &str,
+        file: &Path,
+        out_dir: &Path,
+    ) -> DriveWait {
+        let mut waited = false;
+        while let Some(gone) = drive_gone(file, out_dir).await {
+            waited = true;
+            self.set_status(&format!(
+                "Can't reach {}. The queue carries on once it's back ...",
+                gone.display()
+            ));
+            tokio::select! {
+                _ = tokio::time::sleep(DRIVE_RECHECK) => {}
+                _ = control.wait_cancelled() => {}
+            }
+            if control.is_cancelled() || control.stopping() {
+                self.set_status("");
+                return DriveWait::Stopped;
+            }
+            if !self.job(id).is_some_and(|j| j.state.runnable()) {
+                break;
+            }
+        }
+        if waited {
+            self.set_status("");
+            return DriveWait::Back;
+        }
+        DriveWait::Ready
+    }
+
     async fn run_loop(&self, control: Arc<Control>) {
         let settings = self.settings();
         self.set_status("Checking tools ...");
@@ -2190,6 +2284,14 @@ impl Engine {
                 self.changed();
                 continue;
             };
+            match self
+                .wait_for_drives(&control, &id, &file, &settings.output_dir)
+                .await
+            {
+                DriveWait::Ready => {}
+                DriveWait::Back => continue,
+                DriveWait::Stopped => break,
+            }
             // A job added (or ripped) after the queue started may need tools this run never
             // set up, e.g. Topaz in a queue that began with encode-only jobs: set them up now
             let need = Prepared::needed_by(&group_batch.resolved.settings);
@@ -2253,8 +2355,24 @@ impl Engine {
                     restart,
                 )
                 .await;
+            // A drive that dropped mid-job: the job waits for it and then picks up from its
+            // finished chunks, instead of failing along with every job after it
+            let lost = match &outcome {
+                Ok((JobState::Failed, ..)) | Err(_) => {
+                    drive_gone(&file, &settings.output_dir).await
+                }
+                _ => None,
+            };
             self.update_job(&id, |j| {
                 j.stage = None;
+                if let Some(gone) = lost {
+                    j.state = JobState::Interrupted;
+                    j.message = Some(format!(
+                        "Interrupted: lost {} partway through; picks up again once it's back",
+                        gone.display()
+                    ));
+                    return;
+                }
                 match outcome {
                     Ok((state, output, message)) => {
                         j.state = state;
@@ -3025,6 +3143,69 @@ mod tests {
             e.update_job(id, |j| j.state = JobState::Analysing);
         }
         e
+    }
+
+    #[test]
+    fn a_drive_out_of_reach_is_told_apart_from_a_deleted_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Show S01E01.mkv");
+        std::fs::write(&file, b"x").unwrap();
+        let out = dir.path().join("Upscaled");
+        assert_eq!(unreachable_drive(&file, &out), None);
+        // Deleted, but its drive is there: an ordinary failure, not something to wait for
+        assert_eq!(unreachable_drive(&dir.path().join("gone.mkv"), &out), None);
+
+        #[cfg(windows)]
+        let missing = (b'D'..=b'Y')
+            .map(|c| PathBuf::from(format!("{}:\\", c as char)))
+            .find(|r| std::fs::metadata(r).is_err())
+            .expect("a free drive letter");
+        #[cfg(not(windows))]
+        let missing = PathBuf::from("/Volumes/upscale-test-unplugged");
+        let away = missing.join("Shows").join("Show S01E02.mkv");
+        assert_eq!(drive_root(&away), missing);
+        assert_eq!(unreachable_drive(&away, &out), Some(missing.clone()));
+        assert!(missing_file_message(&away).contains("the drive this file is on"));
+        assert!(missing_file_message(&dir.path().join("gone.mkv")).contains("moved or deleted"));
+        assert_eq!(
+            unreachable_drive(&file, &missing.join("Upscaled")),
+            Some(missing)
+        );
+    }
+
+    #[test]
+    fn the_queue_waits_for_a_drive_that_is_out_of_reach() {
+        let dir = tempfile::tempdir().unwrap();
+        let here = dir.path().join("Show S01E01.mkv");
+        std::fs::write(&here, b"x").unwrap();
+        #[cfg(windows)]
+        let away = (b'D'..=b'Y')
+            .map(|c| PathBuf::from(format!("{}:\\", c as char)))
+            .find(|r| std::fs::metadata(r).is_err())
+            .expect("a free drive letter")
+            .join("Show S01E02.mkv");
+        #[cfg(not(windows))]
+        let away = PathBuf::from("/Volumes/upscale-test-unplugged/Show S01E02.mkv");
+        let (mut a, mut b) = (job("a", JobState::Queued), job("b", JobState::Queued));
+        (a.file, b.file) = (here.clone(), away.clone());
+        write_json(&dir.path().join("queue.json"), &vec![a, b]).unwrap();
+        let (e, _) = engine(dir.path());
+        let out = dir.path().join("Upscaled");
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let control = Control::new();
+            let ready = e.wait_for_drives(&control, "a", &here, &out).await;
+            assert!(matches!(ready, DriveWait::Ready));
+
+            // Waits, saying why, until the queue is cancelled
+            let (e2, c2, f2, o2) = (e.clone(), control.clone(), away.clone(), out.clone());
+            let wait = tokio::spawn(async move { e2.wait_for_drives(&c2, "b", &f2, &o2).await });
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            assert!(e.snapshot().status.starts_with("Can't reach"));
+            control.cancel();
+            assert!(matches!(wait.await.unwrap(), DriveWait::Stopped));
+            assert_eq!(e.snapshot().status, "");
+        });
     }
 
     #[test]
