@@ -2,6 +2,39 @@
 
 Every Upscale release, newest first. Each section is the release's notes from `.github/release-notes/`, as shown on GitHub and in the app's update banner.
 
+## v0.10.4
+
+**DD+ tracks made from 7.1 TrueHD now use the studio's own 5.1 mix.** A 7.1 TrueHD track, Atmos included, carries a 5.1 version mixed by the studio. Upscale now uses that version for the DD+ 5.1 companion instead of folding the 7.1 itself, which could clip when both pairs of surrounds were loud.
+
+**Windows: ready.** **macOS (Apple Silicon): ready.**
+
+#### What changes
+
+- **7.1 TrueHD and TrueHD Atmos:** the DD+ 5.1 track is encoded from the 5.1 mix built into the TrueHD track. On a tested Atmos film it matched the old fold to within 0.2 dB, so it sounds the same, minus the risk of clipping in loud scenes.
+- **7.1 DTS-HD MA:** unchanged. ffmpeg's DTS decoder has no built-in 5.1, so the rear surrounds are still folded into the side surrounds.
+- **5.1 sources:** unchanged.
+
+#### How good the DD+ 5.1 tracks are
+
+We compared 960 kbps DD+ against DTS-HD MA, FLAC and TrueHD Atmos sources, channel by channel:
+
+- Every channel stays in place, at the same level as the source (within 0.01 dB).
+- Below 10 kHz, the difference from the source is about 40 dB below the signal; 960 kbps measures about 6 dB closer to the source than 640 kbps.
+- Above about 19 kHz, the encoder rolls off a few dB.
+- The DD+ track plays about 5 ms after the source track, far below what anyone can hear.
+
+#### Good to know
+
+- The original lossless track is still kept unless you choose to drop it. DD+ is the compatible version, not a lossless copy.
+- DD+ 7.1 isn't possible with ffmpeg's encoder, which stops at 5.1.
+
+#### Files
+
+- `Upscale_0.10.4_x64-setup.exe`: Windows installer (unsigned: SmartScreen may warn, More info → Run anyway).
+- `Upscale_0.10.4_aarch64.dmg`: macOS app (ad-hoc signed: right-click → Open the first time).
+- `upscale-cli.exe`, `upscale-cli-macos-arm64.tar.gz`: the command-line versions.
+- `latest.json`, `Upscale_0.10.4_aarch64.app.tar.gz`: used by the in-app updater.
+
 ## v0.10.3
 
 **A dropped drive no longer fails the whole queue.** When the network share holding the sources went away overnight, the episode being encoded failed, and every job after it failed within seconds. The queue now waits for the drive and carries on once it's back. This release also includes 0.10.2's disk-space fixes, because 0.10.2 was never published: GitHub had no macOS build machine free.
