@@ -20,7 +20,7 @@ use crate::chunks::{self, ChunkState, WorkDir};
 use crate::claim::{BUSY_PREFIX, Claim, host_name};
 use crate::cmd::{self, NewTrack};
 use crate::color::video_color;
-use crate::disk::{GB, free_space, space_needed};
+use crate::disk::{GB, free_space, space_needed, temp_needed};
 use crate::event::{Event, Stage};
 use crate::log::Log;
 use crate::plan::{FilePlan, Route};
@@ -2050,13 +2050,15 @@ impl RunEnv<'_> {
         let _ = std::fs::remove_file(&partial);
         let staged = |video_out: &Path| mux_staging(video_out, &base, &partial);
 
-        // Free space: stop the batch rather than fail hours into an encode
-        // on the output drive, and on the temp drive (chunks about the size of the output, plus
-        // temporary audio: half the estimate) when it's a different folder
+        // Free space: stop the batch rather than fail hours into an encode, on the output
+        // drive and the temp drive (chunks and temporary audio). On one drive they add up.
         let need = space_needed(p.file.size, p.route);
+        let temp_need = temp_needed(p, uses_chunks(s, p));
         let mut checks = vec![(b.out_dir.as_path(), need, "output")];
-        if self.temp_dir != b.out_dir.join(".work") {
-            checks.push((self.temp_dir.as_path(), need / 2, "temp"));
+        if crate::platform::same_volume(&self.temp_dir, &b.out_dir) {
+            checks[0].1 += temp_need;
+        } else {
+            checks.push((self.temp_dir.as_path(), temp_need, "temp"));
         }
         for (dir, need, drive) in checks {
             if let Some(free) = free_space(dir).filter(|f| *f < need) {
