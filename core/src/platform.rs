@@ -370,6 +370,56 @@ pub fn move_to_trash(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Free space for the volume holding `dir` (which must exist). On macOS this is `statfs`:
+/// `statvfs` there keeps block counts in 32 bits, and an SMB share with 1 KB blocks and more
+/// than 4 TiB free wrapped around (a NAS with 4.0 TiB + 11 GB free read as 11 GB, and batches
+/// stopped for "not enough disk space").
+pub fn available_space(dir: &Path) -> std::io::Result<u64> {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let path =
+            std::ffi::CString::new(dir.as_os_str().as_bytes()).map_err(std::io::Error::other)?;
+        // SAFETY: `path` is NUL-terminated and `st` is a zeroed statfs the call fills in
+        let mut st: libc::statfs = unsafe { std::mem::zeroed() };
+        if unsafe { libc::statfs(path.as_ptr(), &mut st) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(st.f_bavail.saturating_mul(u64::from(st.f_bsize)))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        fs4::available_space(dir)
+    }
+}
+
+/// True when both folders (or their nearest existing parents) are on one volume, so their
+/// space needs add up. False when it can't be told.
+pub fn same_volume(a: &Path, b: &Path) -> bool {
+    let existing = |p: &Path| p.ancestors().find(|d| d.is_dir()).map(Path::to_path_buf);
+    let (Some(a), Some(b)) = (existing(a), existing(b)) else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        match (a.metadata(), b.metadata()) {
+            (Ok(x), Ok(y)) => x.dev() == y.dev(),
+            _ => false,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        // The drive letter or `\\server\share`
+        let root = |p: &Path| {
+            p.components()
+                .next()
+                .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
+        };
+        root(&a).is_some() && root(&a) == root(&b)
+    }
+}
+
 /// Installed memory on macOS (`hw.memsize`); `None` elsewhere, where nothing uses it.
 pub fn total_memory() -> Option<u64> {
     #[cfg(target_os = "macos")]
