@@ -9,6 +9,8 @@ import {
   type OriginalFile,
   type ToolStatus,
 } from "../lib/api";
+import { SETTINGS_HELP } from "../lib/help";
+import { InfoMark, Tip } from "../lib/Tip";
 import { LOSSLESS_HINT, LOSSLESS_LABELS, ORIGINAL_LABELS } from "../queue/options";
 import { UpdatesSection } from "./Updates";
 
@@ -16,14 +18,29 @@ const input =
   "min-w-0 flex-1 rounded border border-neutral-300 bg-white px-2 py-1 text-sm dark:border-neutral-600 dark:bg-neutral-800";
 const button = "rounded px-3 py-1.5 text-sm hover:bg-neutral-200 disabled:opacity-40 dark:hover:bg-neutral-800";
 
-function FolderField({ label, value, onChange, hint }: { label: string; value: string; onChange: (v: string) => void; hint: string }) {
+function FolderField({
+  label,
+  value,
+  onChange,
+  hint,
+  help,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  hint: string;
+  help: string;
+}) {
   const browse = async () => {
     const dir = await open({ directory: true, defaultPath: value || undefined });
     if (typeof dir === "string") onChange(dir);
   };
   return (
-    <div>
-      <label className="block text-sm text-neutral-600 dark:text-neutral-300">{label}</label>
+    <Tip text={help}>
+      <label className="block text-sm text-neutral-600 dark:text-neutral-300">
+        {label}
+        <InfoMark />
+      </label>
       <div className="mt-1 flex gap-2">
         <input className={input} value={value} onChange={(e) => onChange(e.target.value)} aria-label={label} />
         <button type="button" className={button} onClick={browse}>
@@ -31,7 +48,7 @@ function FolderField({ label, value, onChange, hint }: { label: string; value: s
         </button>
       </div>
       <p className="mt-0.5 text-xs text-neutral-500">{hint}</p>
-    </div>
+    </Tip>
   );
 }
 
@@ -78,32 +95,41 @@ export function SettingsView() {
               label="Output folder"
               value={settings.outputDir}
               onChange={(outputDir) => setSettings({ ...settings, outputDir })}
+              help={SETTINGS_HELP.outputDir}
               hint="One folder for every profile: finished files, logs, analysis cache and comparison images."
             />
             <FolderField
               label="Tools folder"
               value={settings.toolsDir}
               onChange={(toolsDir) => setSettings({ ...settings, toolsDir })}
+              help={SETTINGS_HELP.toolsDir}
               hint="Python with VapourSynth, vs-mlrt, FFmpeg, MKVToolNix and HandBrakeCLI are downloaded here (about 4–5 GB, checked against SHA-256). Point it at an existing tools folder to reuse its vs-mlrt and FFmpeg."
             />
             <FolderField
               label="Temp folder"
               value={settings.tempDir ?? ""}
               onChange={(tempDir) => setSettings({ ...settings, tempDir: tempDir || null })}
+              help={SETTINGS_HELP.tempDir}
               hint="Chunks of resumable encodes and temporary audio. Empty = a work folder in this computer's local app data, so it's never shared with another machine."
             />
-            <label className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={settings.useSystemTools ?? false}
-                onChange={(e) => setSettings({ ...settings, useSystemTools: e.target.checked })}
-              />
-              Use system tools (PATH, winget, your own Python) instead of the tools folder
-            </label>
+            <Tip text={SETTINGS_HELP.systemTools}>
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={settings.useSystemTools ?? false}
+                  onChange={(e) => setSettings({ ...settings, useSystemTools: e.target.checked })}
+                />
+                <span>
+                  Use system tools (PATH, winget, your own Python) instead of the tools folder
+                  <InfoMark />
+                </span>
+              </label>
+            </Tip>
             <h2 className="pt-4 text-base font-semibold">New jobs</h2>
-            <div>
+            <Tip text={SETTINGS_HELP.original}>
               <label className="block text-sm text-neutral-600 dark:text-neutral-300" htmlFor="original-file">
                 Original file
+                <InfoMark />
               </label>
               <select
                 id="original-file"
@@ -120,10 +146,11 @@ export function SettingsView() {
               <p className="mt-0.5 text-xs text-neutral-500">
                 What the Add sheet starts with. You can still change it for each folder or file you add.
               </p>
-            </div>
-            <div>
+            </Tip>
+            <Tip text={SETTINGS_HELP.lossless}>
               <label className="block text-sm text-neutral-600 dark:text-neutral-300" htmlFor="lossless-audio">
                 Lossless audio
+                <InfoMark />
               </label>
               <select
                 id="lossless-audio"
@@ -137,11 +164,12 @@ export function SettingsView() {
               <p className="mt-0.5 text-xs text-neutral-500">
                 {LOSSLESS_HINT} What the Add and Rip sheets start with; you can change it for each add or rip.
               </p>
-            </div>
+            </Tip>
             <h2 className="pt-4 text-base font-semibold">Encoding</h2>
-            <div>
+            <Tip text={SETTINGS_HELP.parallelChunks}>
               <label className="block text-sm text-neutral-600 dark:text-neutral-300" htmlFor="parallel-chunks">
                 Chunks at once (Anime AV1)
+                <InfoMark />
               </label>
               <select
                 id="parallel-chunks"
@@ -158,7 +186,7 @@ export function SettingsView() {
                 with many cores; compare the fps with 1 before keeping it. Upscaling jobs always encode one chunk at a
                 time.
               </p>
-            </div>
+            </Tip>
             <RipSettings
               settings={settings}
               onChange={setSettings}
@@ -170,9 +198,11 @@ export function SettingsView() {
               }}
             />
             <div className="flex items-center gap-3">
-              <button type="button" className="rounded bg-blue-600 px-3 py-1.5 text-sm font-medium text-white" onClick={save}>
-                Save
-              </button>
+              <Tip text={SETTINGS_HELP.save} as="span" className="inline-block">
+                <button type="button" className="rounded bg-blue-600 px-3 py-1.5 text-sm font-medium text-white" onClick={save}>
+                  Save
+                </button>
+              </Tip>
               {saved && <span className="text-sm text-green-700">Saved</span>}
             </div>
           </>
@@ -184,12 +214,16 @@ export function SettingsView() {
           <h2 className="text-base font-semibold">Tools</h2>
           <div className="flex-1" />
           {busy && <span className="text-sm text-neutral-500">{busy}</span>}
-          <button type="button" className={button} disabled={busy != null} onClick={refresh}>
-            Refresh
-          </button>
-          <button type="button" className={button} disabled={busy != null} onClick={update}>
-            Update tools
-          </button>
+          <Tip text={SETTINGS_HELP.refreshTools} as="span" className="inline-block">
+            <button type="button" className={button} disabled={busy != null} onClick={refresh}>
+              Refresh
+            </button>
+          </Tip>
+          <Tip text={SETTINGS_HELP.updateTools} as="span" className="inline-block">
+            <button type="button" className={button} disabled={busy != null} onClick={update}>
+              Update tools
+            </button>
+          </Tip>
         </div>
         <p className="mt-1 text-xs text-neutral-500">
           Each Upscale version uses tested versions of its tools. Missing tools, and tools a new Upscale version
@@ -258,34 +292,42 @@ function RipSettings({
         <ul className="mt-1 space-y-1" aria-label="Library folders">
           {folders.map((f, i) => (
             <li key={f.path} className="flex items-center gap-2">
-              <input
-                aria-label={`Name of ${f.path}`}
-                className="w-40 rounded border border-neutral-300 bg-white px-2 py-1 text-sm dark:border-neutral-600 dark:bg-neutral-800"
-                value={f.name ?? ""}
-                placeholder={folderLabel({ ...f, name: "" })}
-                onChange={(e) => setFolders(folders.map((g, j) => (j === i ? { ...g, name: e.target.value } : g)))}
-              />
+              <Tip text={SETTINGS_HELP.libraryName} as="span" className="inline-block">
+                <input
+                  aria-label={`Name of ${f.path}`}
+                  className="w-40 rounded border border-neutral-300 bg-white px-2 py-1 text-sm dark:border-neutral-600 dark:bg-neutral-800"
+                  value={f.name ?? ""}
+                  placeholder={folderLabel({ ...f, name: "" })}
+                  onChange={(e) => setFolders(folders.map((g, j) => (j === i ? { ...g, name: e.target.value } : g)))}
+                />
+              </Tip>
               <span className="min-w-0 flex-1 truncate text-sm text-neutral-500" title={f.path}>
                 {f.path}
               </span>
-              <select
-                aria-label={`Kind of ${f.path}`}
-                className="rounded border border-neutral-300 bg-white px-2 py-1 text-sm dark:border-neutral-600 dark:bg-neutral-800"
-                value={f.kind}
-                onChange={(e) => setFolders(folders.map((g, j) => (j === i ? { ...g, kind: e.target.value as LibraryKind } : g)))}
-              >
-                <option value="movies">Movies</option>
-                <option value="shows">Shows</option>
-              </select>
-              <button type="button" className={button} onClick={() => setFolders(folders.filter((_, j) => j !== i))}>
-                Remove
-              </button>
+              <Tip text={SETTINGS_HELP.libraryKind} as="span" className="inline-block">
+                <select
+                  aria-label={`Kind of ${f.path}`}
+                  className="rounded border border-neutral-300 bg-white px-2 py-1 text-sm dark:border-neutral-600 dark:bg-neutral-800"
+                  value={f.kind}
+                  onChange={(e) => setFolders(folders.map((g, j) => (j === i ? { ...g, kind: e.target.value as LibraryKind } : g)))}
+                >
+                  <option value="movies">Movies</option>
+                  <option value="shows">Shows</option>
+                </select>
+              </Tip>
+              <Tip text={SETTINGS_HELP.libraryRemove} as="span" className="inline-block">
+                <button type="button" className={button} onClick={() => setFolders(folders.filter((_, j) => j !== i))}>
+                  Remove
+                </button>
+              </Tip>
             </li>
           ))}
         </ul>
-        <button type="button" className={`${button} mt-1`} onClick={add}>
-          Add library folder
-        </button>
+        <Tip text={SETTINGS_HELP.libraryAdd} as="span" className="mt-1 inline-block">
+          <button type="button" className={button} onClick={add}>
+            Add library folder
+          </button>
+        </Tip>
         <p className="mt-0.5 text-xs text-neutral-500">
           Categories for ripped discs, e.g. Anime Shows, TV Shows, Anime Movies, Movies: a name, a folder, and whether it
           holds movies or shows. A new file follows the style already in the folder.
@@ -295,11 +337,13 @@ function RipSettings({
         label="Rip folder"
         value={settings.ripDir ?? ""}
         onChange={(ripDir) => onChange({ ...settings, ripDir: ripDir || null })}
+        help={SETTINGS_HELP.ripDir}
         hint="Where MakeMKV writes each title (a movie can be 30 GB or more) before it's encoded into the library; the raw rip is deleted after a checked encode. Empty = a rips folder in the Temp folder, or in this computer's local work folder."
       />
-      <div>
+      <Tip text={SETTINGS_HELP.tmdbToken}>
         <label className="block text-sm text-neutral-600 dark:text-neutral-300" htmlFor="tmdb-token">
           TMDB API Read Access Token
+          <InfoMark />
         </label>
         <input
           id="tmdb-token"
@@ -312,10 +356,11 @@ function RipSettings({
         <p className="mt-0.5 text-xs text-neutral-500">
           For name suggestions: themoviedb.org → Settings → API. Without it, names are typed by hand.
         </p>
-      </div>
-      <div>
+      </Tip>
+      <Tip text={SETTINGS_HELP.keepLanguages}>
         <label className="block text-sm text-neutral-600 dark:text-neutral-300" htmlFor="keep-languages">
           Languages to keep
+          <InfoMark />
         </label>
         <input
           id="keep-languages"
@@ -334,7 +379,7 @@ function RipSettings({
         <p className="mt-0.5 text-xs text-neutral-500">
           ISO 639-2 codes the Rip sheet starts with (eng, jpn, spa, chi, kor, …). Each disc can add or drop any.
         </p>
-      </div>
+      </Tip>
     </>
   );
 }
@@ -364,9 +409,11 @@ function MakemkvSetting({ status, onInstalled }: { status?: ToolStatus; onInstal
               : "Not installed: needed to rip discs"}
         </span>
         {status && !status.ok && !confirming && (
-          <button type="button" className="rounded bg-blue-600 px-3 py-1 text-sm font-medium text-white disabled:opacity-40" disabled={busy} onClick={() => setConfirming(true)}>
-            {busy ? "Installing ..." : "Install MakeMKV"}
-          </button>
+          <Tip text={SETTINGS_HELP.makemkvInstall} as="span" className="inline-block">
+            <button type="button" className="rounded bg-blue-600 px-3 py-1 text-sm font-medium text-white disabled:opacity-40" disabled={busy} onClick={() => setConfirming(true)}>
+              {busy ? "Installing ..." : "Install MakeMKV"}
+            </button>
+          </Tip>
         )}
       </div>
       {confirming && (
@@ -457,11 +504,13 @@ function MakemkvRegistration() {
         <span className={STATUS_COLOR[status.state]} data-testid="makemkv-status">
           {statusText(status)}
         </span>
-        <button type="button" className={button} disabled={busy !== null} onClick={check}>
-          Check now
-        </button>
+        <Tip text={SETTINGS_HELP.makemkvCheck} as="span" className="inline-block">
+          <button type="button" className={button} disabled={busy !== null} onClick={check}>
+            Check now
+          </button>
+        </Tip>
       </div>
-      <div className="flex max-w-xl items-center gap-2">
+      <Tip text={SETTINGS_HELP.makemkvKey} className="flex max-w-xl items-center gap-2">
         <input
           type="password"
           autoComplete="off"
@@ -479,7 +528,7 @@ function MakemkvRegistration() {
         >
           Register
         </button>
-      </div>
+      </Tip>
       {busy && <p className="text-xs text-neutral-500">{busy}</p>}
       {result && (
         <p className={`text-xs ${result.ok ? "text-green-700" : "text-red-600"}`}>{result.lines.join(" ")}</p>

@@ -64,10 +64,13 @@ fn file_lines_into(b: &Batch, p: &FilePlan, lines: &mut Vec<String>) {
     lines.push(format!("  Source:    {}", p.file.path.display()));
     match p.route {
         Route::Skip => lines.push(format!("  Route:     skip ({})", p.note)),
-        Route::Handbrake => lines.push(format!(
-            "  Route:     encode only with HandBrake ({})",
-            p.note
-        )),
+        Route::Handbrake => {
+            lines.push(format!(
+                "  Route:     encode only with HandBrake ({})",
+                p.note
+            ));
+            lines.push(format!("  Crop:      {}", p.crop_label()));
+        }
         Route::Tracks => lines.push(format!(
             "  Route:     tracks only, video copied as it is ({})",
             p.note

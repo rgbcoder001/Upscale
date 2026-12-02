@@ -13,6 +13,9 @@ import {
   type TmdbMatch,
   type TmdbSeason,
 } from "../lib/api";
+import { PROFILE_HELP, PROFILE_NOTE, PROFILE_SUMMARY, RIP_HELP } from "../lib/help";
+import { ProfileLabel } from "../lib/ProfileLabel";
+import { InfoMark, Tip } from "../lib/Tip";
 import { useQueue } from "../queue/store";
 import { episodeNumbers, fileStem, gigabytes, minutes, queryFromDiscName, sharedName, shortPath } from "./names";
 
@@ -243,12 +246,14 @@ export function RipSheet({ disc, choice, defaults }: { disc: Disc; choice: DiscC
                 return (
                   <tr key={p.index} className="border-t border-neutral-200 align-top dark:border-neutral-800">
                     <td className="py-1 pr-2">
-                      <input
-                        type="checkbox"
-                        aria-label={`Title ${p.index}`}
-                        checked={ticked.has(p.index)}
-                        onChange={() => setTicked((s) => toggle(s, p.index) as Set<number>)}
-                      />
+                      <Tip text={RIP_HELP.title} as="span" className="inline-block">
+                        <input
+                          type="checkbox"
+                          aria-label={`Title ${p.index}`}
+                          checked={ticked.has(p.index)}
+                          onChange={() => setTicked((s) => toggle(s, p.index) as Set<number>)}
+                        />
+                      </Tip>
                     </td>
                     <td className="py-1 pr-3 whitespace-nowrap text-neutral-500">Title {p.index}</td>
                     <td className="py-1 pr-3 whitespace-nowrap">{t ? minutes(t.seconds) : ""}</td>
@@ -261,21 +266,24 @@ export function RipSheet({ disc, choice, defaults }: { disc: Disc; choice: DiscC
                             → {shortPath(target)}
                           </span>
                           {changed && !clash && <span className="shrink-0 text-neutral-500">(changed)</span>}
-                          <button
-                            type="button"
-                            aria-label={`Rename title ${p.index}`}
-                            aria-expanded={editing === p.index}
-                            onClick={() => setEditing(editing === p.index ? null : p.index)}
-                            className="shrink-0 text-neutral-500 underline hover:text-neutral-800 dark:hover:text-neutral-200"
-                          >
-                            {editing === p.index ? "Done" : "Rename"}
-                          </button>
+                          <Tip text={RIP_HELP.rename} as="span" className="shrink-0">
+                            <button
+                              type="button"
+                              aria-label={`Rename title ${p.index}`}
+                              aria-expanded={editing === p.index}
+                              onClick={() => setEditing(editing === p.index ? null : p.index)}
+                              className="text-neutral-500 underline hover:text-neutral-800 dark:hover:text-neutral-200"
+                            >
+                              {editing === p.index ? "Done" : "Rename"}
+                            </button>
+                          </Tip>
                         </span>
                       )}
                       {clash && <span className="block text-xs text-red-600">Another title has this name too.</span>}
                       {target && editing === p.index && (
                         <div className="mt-1 flex items-end gap-2">
                           {kind === "shows" && (
+                            <Tip text={RIP_HELP.episode}>
                             <label className="text-xs text-neutral-500">
                               Episode
                               <input
@@ -286,8 +294,10 @@ export function RipSheet({ disc, choice, defaults }: { disc: Disc; choice: DiscC
                                 onChange={(e) => fix(p.index, { episode: e.target.value })}
                               />
                             </label>
+                            </Tip>
                           )}
-                          <label className="flex-1 text-xs text-neutral-500">
+                          <Tip text={RIP_HELP.fileName} className="flex-1">
+                          <label className="block text-xs text-neutral-500">
                             File name
                             <input
                               className={input}
@@ -297,6 +307,7 @@ export function RipSheet({ disc, choice, defaults }: { disc: Disc; choice: DiscC
                               onChange={(e) => fix(p.index, { fileName: e.target.value })}
                             />
                           </label>
+                          </Tip>
                           {changed && (
                             <button
                               type="button"
@@ -317,10 +328,15 @@ export function RipSheet({ disc, choice, defaults }: { disc: Disc; choice: DiscC
         </section>
 
         <section className="mt-4 grid grid-cols-2 gap-3" aria-label="Name">
-          <label className="col-span-2 block text-sm">
-            <span className={label}>Search TMDB</span>
-            <input className={input} value={query} onChange={(e) => setQuery(e.target.value)} />
-          </label>
+          <Tip text={RIP_HELP.search} className="col-span-2">
+            <label className="block text-sm">
+              <span className={label}>
+                Search TMDB
+                <InfoMark />
+              </span>
+              <input className={input} value={query} onChange={(e) => setQuery(e.target.value)} />
+            </label>
+          </Tip>
           {searchError && <p className="col-span-2 text-xs text-amber-700">{searchError}</p>}
           {results.length > 0 && (
             <ul className="col-span-2 max-h-36 overflow-auto rounded border border-neutral-200 text-sm dark:border-neutral-700" aria-label="Search results">
@@ -339,16 +355,30 @@ export function RipSheet({ disc, choice, defaults }: { disc: Disc; choice: DiscC
               ))}
             </ul>
           )}
-          <label className="block text-sm">
-            <span className={label}>Name</span>
-            <input className={input} value={name} onChange={(e) => setName(e.target.value)} />
-          </label>
-          <label className="block text-sm">
-            <span className={label}>Year</span>
-            <input className={input} inputMode="numeric" value={year} onChange={(e) => setYear(e.target.value)} />
-          </label>
+          <Tip text={RIP_HELP.name}>
+            <label className="block text-sm">
+              <span className={label}>
+                Name
+                <InfoMark />
+              </span>
+              <input className={input} value={name} onChange={(e) => setName(e.target.value)} />
+            </label>
+          </Tip>
+          <Tip text={RIP_HELP.year}>
+            <label className="block text-sm">
+              <span className={label}>
+                Year
+                <InfoMark />
+              </span>
+              <input className={input} inputMode="numeric" value={year} onChange={(e) => setYear(e.target.value)} />
+            </label>
+          </Tip>
+          <Tip text={RIP_HELP.type}>
           <div className="block text-sm" role="radiogroup" aria-label="Type">
-            <span className={label}>Type</span>
+            <span className={label}>
+              Type
+              <InfoMark />
+            </span>
             {(["movies", "shows"] as LibraryKind[]).map((k) => (
               <label key={k} className="mr-4 inline-flex items-center gap-1">
                 <input type="radio" name="kind" checked={kind === k} onChange={() => switchKind(k)} />
@@ -356,8 +386,13 @@ export function RipSheet({ disc, choice, defaults }: { disc: Disc; choice: DiscC
               </label>
             ))}
           </div>
+          </Tip>
+          <Tip text={RIP_HELP.saveTo}>
           <label className="block text-sm">
-            <span className={label}>Save to</span>
+            <span className={label}>
+              Save to
+              <InfoMark />
+            </span>
             <select className={input} value={folder} onChange={(e) => chooseFolder(e.target.value)}>
               {!folder && <option value="">Pick a library or a folder</option>}
               {defaults.folders.length > 0 && (
@@ -381,14 +416,24 @@ export function RipSheet({ disc, choice, defaults }: { disc: Disc; choice: DiscC
               <option value={CHOOSE}>Choose a folder…</option>
             </select>
           </label>
+          </Tip>
           {kind === "shows" && (
             <>
+              <Tip text={RIP_HELP.season}>
+                <label className="block text-sm">
+                  <span className={label}>
+                    Season
+                    <InfoMark />
+                  </span>
+                  <input className={input} inputMode="numeric" value={seasonEdit ?? String(season)} onChange={(e) => setSeasonEdit(e.target.value)} />
+                </label>
+              </Tip>
+              <Tip text={RIP_HELP.firstEpisode}>
               <label className="block text-sm">
-                <span className={label}>Season</span>
-                <input className={input} inputMode="numeric" value={seasonEdit ?? String(season)} onChange={(e) => setSeasonEdit(e.target.value)} />
-              </label>
-              <label className="block text-sm">
-                <span className={label}>First episode</span>
+                <span className={label}>
+                  First episode
+                  <InfoMark />
+                </span>
                 <input className={input} inputMode="numeric" value={episodeEdit ?? String(firstEpisode)} onChange={(e) => setEpisodeEdit(e.target.value)} />
                 {suggested?.layout.last && episodeEdit === null && (
                   <span className="mt-0.5 block text-xs text-neutral-500">
@@ -396,6 +441,7 @@ export function RipSheet({ disc, choice, defaults }: { disc: Disc; choice: DiscC
                   </span>
                 )}
               </label>
+              </Tip>
             </>
           )}
         </section>
@@ -403,33 +449,37 @@ export function RipSheet({ disc, choice, defaults }: { disc: Disc; choice: DiscC
         <section className="mt-4" aria-label="Languages">
           <span className={label}>Languages to keep</span>
           <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              aria-pressed={keepAll}
-              onClick={() => setKeepAll((k) => !k)}
-              className={`rounded-full border px-3 py-0.5 text-sm ${keepAll ? "border-blue-600 bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-200" : "border-neutral-300 dark:border-neutral-600"}`}
-            >
-              Keep all
-            </button>
+            <Tip text={RIP_HELP.keepAll} as="span" className="inline-block">
+              <button
+                type="button"
+                aria-pressed={keepAll}
+                onClick={() => setKeepAll((k) => !k)}
+                className={`rounded-full border px-3 py-0.5 text-sm ${keepAll ? "border-blue-600 bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-200" : "border-neutral-300 dark:border-neutral-600"}`}
+              >
+                Keep all
+              </button>
+            </Tip>
             {present.map((l) => {
               const on = keepAll || langs.has(l.code);
               return (
-                <button
-                  key={l.code}
-                  type="button"
-                  aria-pressed={on}
-                  disabled={keepAll}
-                  onClick={() => setLangs((s) => toggle(s, l.code) as Set<string>)}
-                  className={`rounded-full border px-3 py-0.5 text-sm disabled:opacity-60 ${on ? "border-blue-600 bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-200" : "border-neutral-300 dark:border-neutral-600"}`}
-                >
-                  {l.name}
-                </button>
+                <Tip key={l.code} text={RIP_HELP.language} as="span" className="inline-block">
+                  <button
+                    type="button"
+                    aria-pressed={on}
+                    disabled={keepAll}
+                    onClick={() => setLangs((s) => toggle(s, l.code) as Set<string>)}
+                    className={`rounded-full border px-3 py-0.5 text-sm disabled:opacity-60 ${on ? "border-blue-600 bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-200" : "border-neutral-300 dark:border-neutral-600"}`}
+                  >
+                    {l.name}
+                  </button>
+                </Tip>
               );
             })}
           </div>
         </section>
 
-        <label className="mt-3 flex items-start gap-2 text-sm">
+        <Tip text={RIP_HELP.dropLossless} className="mt-3 block">
+        <label className="flex items-start gap-2 text-sm">
           <input
             type="checkbox"
             className="mt-0.5"
@@ -438,32 +488,41 @@ export function RipSheet({ disc, choice, defaults }: { disc: Disc; choice: DiscC
           />
           <span>
             Drop lossless audio once the DD+ track is made
+            <InfoMark />
             <span className="block text-xs text-neutral-500">DTS, DTS-HD, FLAC and PCM tracks are dropped once their DD+ track is made (or already in the file). TrueHD and Atmos are always kept. The default is in Settings.</span>
           </span>
         </label>
+        </Tip>
 
         <section className="mt-4" aria-label="Profile">
           <span className={label}>Profile</span>
           <div className="grid grid-cols-5 gap-2" role="radiogroup" aria-label="Profile">
             {(Object.keys(PROFILE_LABELS) as ProfileId[]).map((p) => (
-              <button
-                key={p}
-                type="button"
-                role="radio"
-                aria-checked={profile === p}
-                onClick={() => setProfile(p)}
-                className={`rounded border px-2 py-1.5 text-xs font-medium ${profile === p ? "border-blue-600 bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-200" : "border-neutral-300 dark:border-neutral-600"}`}
-              >
-                {PROFILE_LABELS[p]}
-              </button>
+              <Tip key={p} text={PROFILE_HELP[p]}>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={profile === p}
+                  onClick={() => setProfile(p)}
+                  className={`h-full w-full rounded border px-2 py-1.5 text-xs leading-tight font-medium ${profile === p ? "border-blue-600 bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-200" : "border-neutral-300 dark:border-neutral-600"}`}
+                >
+                  <ProfileLabel id={p} />
+                </button>
+              </Tip>
             ))}
           </div>
+          <p className="mt-2 text-sm text-neutral-700 dark:text-neutral-200" aria-live="polite">
+            {PROFILE_SUMMARY[profile]}
+          </p>
+          <p className="mt-0.5 text-xs text-neutral-500">{PROFILE_NOTE}</p>
         </section>
 
-        <label className="mt-4 flex items-start gap-2 text-sm">
+        <Tip text={RIP_HELP.ripOnly} className="mt-4 block">
+        <label className="flex items-start gap-2 text-sm">
           <input type="checkbox" className="mt-0.5" checked={ripOnly} onChange={(e) => setRipOnly(e.target.checked)} />
           <span>
             Rip only, encode on another computer
+            <InfoMark />
             <span className="block text-xs text-neutral-500">
               Each raw rip is saved in its library folder under the names above, and nothing is encoded here. On the
               computer that encodes, add that folder with Replace original. Languages and profile apply only if you
@@ -471,6 +530,7 @@ export function RipSheet({ disc, choice, defaults }: { disc: Disc; choice: DiscC
             </span>
           </span>
         </label>
+        </Tip>
 
         <div className="mt-5 flex items-center justify-end gap-2">
           <span className="mr-auto text-xs text-neutral-500">

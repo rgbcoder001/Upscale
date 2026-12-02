@@ -277,10 +277,13 @@ pub fn hb_start_pts(frame: u64, fps: f64) -> u64 {
     ((frame as f64 - 0.5).max(0.0) / fps * 90_000.0).round() as u64
 }
 
+/// `crop` is measured once for the whole file ([`crate::plan`]) and passed as exact numbers, so
+/// every chunk of a resumable encode is cut the same way; `None` keeps the full frame.
 pub fn handbrake_args(
     src: &Path,
     out: &Path,
     s: &Settings,
+    crop: Option<Crop>,
     clip: Option<(HbStart, u64)>,
 ) -> Vec<OsString> {
     let mut a = os(["-i"]);
@@ -300,12 +303,18 @@ pub fn handbrake_args(
     if !s.tune.is_empty() {
         a.extend(os(["--encoder-tune", &s.tune]));
     }
+    a.extend(os(["--hdr-dynamic-metadata".to_string(), "all".into()]));
+    match crop {
+        Some(c) => a.extend(os([
+            "--crop-mode".to_string(),
+            "custom".into(),
+            "--crop".into(),
+            format!("{}:{}:{}:{}", c.t, c.b, c.l, c.r),
+        ])),
+        None => a.extend(os(["--crop-mode", "none"])),
+    }
     a.extend(os([
-        "--hdr-dynamic-metadata".to_string(),
-        "all".into(),
-        "--crop-mode".into(),
-        "none".into(),
-        "--no-comb-detect".into(),
+        "--no-comb-detect".to_string(),
         "--no-decomb".into(),
         "--no-deinterlace".into(),
         "--no-detelecine".into(),
@@ -969,6 +978,7 @@ mod tests {
                 Path::new("in.mkv"),
                 Path::new("out.video.mkv"),
                 &b.resolved.settings,
+                None,
                 None
             ))
         );
@@ -989,9 +999,35 @@ mod tests {
                 Path::new("in.mkv"),
                 Path::new("out.video.mkv"),
                 s,
+                None,
                 Some((HbStart::Frame(1000), 720))
             ))
         );
+    }
+
+    #[test]
+    fn handbrake_crops_to_the_measured_borders() {
+        let (b, _) = demo_show(json!({}));
+        let crop = Crop {
+            l: 0,
+            r: 0,
+            t: 276,
+            b: 276,
+        };
+        let a = strings(&handbrake_args(
+            Path::new("in.mkv"),
+            Path::new("out.mkv"),
+            &b.resolved.settings,
+            Some(crop),
+            None,
+        ));
+        let at = a.iter().position(|x| x == "--crop-mode").unwrap();
+        assert_eq!(
+            a[at..at + 4],
+            ["--crop-mode", "custom", "--crop", "276:276:0:0"]
+        );
+        // HDR10+ and Dolby Vision metadata still pass through
+        assert!(a.windows(2).any(|w| w == ["--hdr-dynamic-metadata", "all"]));
     }
 
     #[test]
@@ -1002,6 +1038,7 @@ mod tests {
                 Path::new("in.mkv"),
                 Path::new("p.mkv"),
                 &b.resolved.settings,
+                None,
                 Some(clip),
             ));
             a[a.len() - 4..].to_vec()
@@ -1018,6 +1055,7 @@ mod tests {
             Path::new("in.mkv"),
             Path::new("p.mkv"),
             &b.resolved.settings,
+            None,
             Some((HbStart::Pts(0), 100)),
         ));
         assert!(!a.contains(&"--start-at".to_string()));

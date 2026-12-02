@@ -1,6 +1,8 @@
 import { getVersion } from "@tauri-apps/api/app";
 import { isTauri } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
+import { SETTINGS_HELP } from "../lib/help";
+import { Tip } from "../lib/Tip";
 import { checkForUpdate, installAndRestart, useUpdates } from "../lib/updates";
 import { useQueue } from "../queue/store";
 
@@ -62,9 +64,11 @@ export function UpdatesSection() {
       <div className="flex items-center gap-2">
         <h2 className="text-base font-semibold">App updates</h2>
         <div className="flex-1" />
-        <button type="button" className={button} disabled={checking || installing != null} onClick={checkForUpdate}>
-          {checking ? "Checking ..." : "Check for updates"}
-        </button>
+        <Tip text={SETTINGS_HELP.checkUpdates} as="span" className="inline-block">
+          <button type="button" className={button} disabled={checking || installing != null} onClick={checkForUpdate}>
+            {checking ? "Checking ..." : "Check for updates"}
+          </button>
+        </Tip>
       </div>
       <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-300">
         Version {version ?? "?"}.{" "}
@@ -79,7 +83,9 @@ export function UpdatesSection() {
             <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded bg-neutral-100 p-3 text-xs dark:bg-neutral-800">{update.body}</pre>
           )}
           <div className="flex items-center gap-3">
-            <InstallButton primary />
+            <Tip text={SETTINGS_HELP.installUpdate} as="span" className="inline-block">
+              <InstallButton primary />
+            </Tip>
             {installing && <span className="text-sm text-neutral-600">{progressText(installing)}</span>}
           </div>
         </div>

@@ -87,12 +87,12 @@ describe("App", () => {
     act(() => useQueue.getState().setPendingAdd(["C:\\k3wz\\Show"]));
     expect(await screen.findByRole("dialog", { name: "Add to queue" })).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "Anime (Topaz)" })).toHaveAttribute("aria-checked", "true");
-    expect(screen.getByRole("radio", { name: "Anime" })).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByRole("radio", { name: "Anime (Real-CUGAN)" })).toHaveAttribute("aria-checked", "false");
     fireEvent.click(screen.getByRole("radio", { name: "CG" }));
     expect(screen.getByRole("radio", { name: "CG" })).toHaveAttribute("aria-checked", "true");
     expect(screen.getAllByRole("radio").map((r) => r.textContent)).toEqual([
       "Anime (Topaz)",
-      "Anime",
+      "Anime (Real-CUGAN)",
       "Anime AV1",
       "CG",
       "Live action",

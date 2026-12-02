@@ -21,7 +21,8 @@ static SAR: LazyLock<Regex> =
 pub enum Route {
     /// Source below the target height: upscale (vs-mlrt or Topaz) and encode.
     Upscale,
-    /// Source at the target height and not AV1: encode only (keeps HDR10/HDR10+/DV).
+    /// Source at the target height and not AV1, or HDR at any size: encode only at the source
+    /// size with HandBrake (keeps HDR10/HDR10+/DV; black bars cropped).
     Handbrake,
     /// Tracks only: the video is copied as it is; audio and subtitles are redone.
     Tracks,
@@ -115,6 +116,20 @@ impl FilePlan {
     }
 }
 
+/// PQ (HDR10, HDR10+, Dolby Vision) or HLG. The upscalers and their prep work in SDR BT.709,
+/// so HDR sources below the target height are encoded at their own size with HandBrake.
+pub fn is_hdr(src: &SourceInfo) -> bool {
+    src.dv_profile.is_some()
+        || src.hdr10_plus
+        || matches!(
+            src.transfer
+                .as_deref()
+                .map(str::to_ascii_lowercase)
+                .as_deref(),
+            Some("smpte2084" | "arib-std-b67")
+        )
+}
+
 fn is_ntsc(fps: f64) -> bool {
     (fps - 29.97).abs() < 0.05
 }
@@ -186,7 +201,8 @@ pub fn plan_file(
         p.note = format!("{}p {}", src.height, src.codec);
         return p;
     }
-    if src.height >= s.height || s.handbrake_always() {
+    let hdr_below = is_hdr(src) && src.height < s.height;
+    if src.height >= s.height || s.handbrake_always() || hdr_below {
         let mut label = video_color(src, true).label.to_string();
         if let Some(dv) = src.dv_profile {
             label.push_str(&format!(" + Dolby Vision {dv}"));
@@ -200,6 +216,16 @@ pub fn plan_file(
         } else {
             p.route = Route::Handbrake;
             p.note = format!("{}p {} {label}", src.height, src.codec);
+            if hdr_below && !s.handbrake_always() {
+                p.note
+                    .push_str(", HDR kept at its own size instead of upscaling");
+            }
+            if s.crop == CropMode::Auto {
+                p.crop = analyzer.black_borders(&p.file.path, src);
+            }
+            let c = p.crop.unwrap_or_default();
+            p.out_w = src.width.saturating_sub(c.l + c.r);
+            p.out_h = src.height.saturating_sub(c.t + c.b);
         }
         return p;
     }
@@ -391,6 +417,83 @@ mod tests {
                 "2160p hevc HDR10 + Dolby Vision 8 + HDR10+"
             )
         );
+    }
+
+    #[test]
+    fn hdr_below_the_target_height_keeps_its_size_and_hdr() {
+        let mut hdr = src(1920, 1080, "hevc", 23.976);
+        hdr.transfer = Some("smpte2084".into());
+        let letterbox = Crop {
+            l: 0,
+            r: 0,
+            t: 140,
+            b: 140,
+        };
+        // Every upscaling profile, and Anime AV1, which wouldn't upscale but would tag SDR
+        for content in ["anime-topaz", "anime", "anime-av1", "cg"] {
+            let r = resolved(json!({ "Content": content }));
+            let p = plan_file(
+                &r,
+                Model::Cugan,
+                file(),
+                hdr.clone(),
+                &Fixed(Some(letterbox), None),
+            );
+            assert_eq!(p.route, Route::Handbrake, "{content}");
+            assert_eq!(
+                p.note,
+                "1080p hevc HDR10, HDR kept at its own size instead of upscaling"
+            );
+            assert_eq!((p.out_w, p.out_h), (1920, 800));
+            assert_eq!(p.crop_label(), "letterbox L0 R0 T140 B140 -> 1920x800");
+        }
+        // HLG and Dolby Vision count as HDR too; SDR still upscales
+        let mut hlg = src(1920, 1080, "hevc", 50.0);
+        hlg.transfer = Some("arib-std-b67".into());
+        let mut dv = src(1920, 1080, "hevc", 23.976);
+        dv.dv_profile = Some(5);
+        let r = resolved(json!({}));
+        for s in [hlg, dv] {
+            assert_eq!(
+                plan_file(&r, Model::Cugan, file(), s, &NoAnalysis).route,
+                Route::Handbrake
+            );
+        }
+        let sdr = src(1920, 1080, "hevc", 23.976);
+        assert_eq!(
+            plan_file(&r, Model::Cugan, file(), sdr, &NoAnalysis).route,
+            Route::Upscale
+        );
+    }
+
+    #[test]
+    fn four_k_crops_its_black_bars_unless_crop_is_off() {
+        let scope = Crop {
+            l: 0,
+            r: 0,
+            t: 276,
+            b: 276,
+        };
+        let uhd = src(3840, 2160, "hevc", 23.976);
+        let p = plan_file(
+            &resolved(json!({})),
+            Model::Cugan,
+            file(),
+            uhd.clone(),
+            &Fixed(Some(scope), None),
+        );
+        assert_eq!(
+            (p.route, p.crop, p.out_w, p.out_h),
+            (Route::Handbrake, Some(scope), 3840, 1608)
+        );
+        let p = plan_file(
+            &resolved(json!({ "Crop": "off" })),
+            Model::Cugan,
+            file(),
+            uhd,
+            &Fixed(Some(scope), None),
+        );
+        assert_eq!((p.crop, p.out_w, p.out_h), (None, 3840, 2160));
     }
 
     #[test]
