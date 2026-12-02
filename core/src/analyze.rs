@@ -83,8 +83,10 @@ static IDET: LazyLock<Regex> = LazyLock::new(|| {
         .expect("valid regex")
 });
 
-/// Sample points for cropdetect (fractions of the duration), 24 frames each.
-pub const CROP_SAMPLES: [f64; 5] = [0.2, 0.35, 0.5, 0.65, 0.8];
+/// Sample points for cropdetect (fractions of the duration), 24 frames each. Nine points spread
+/// over the film, so a film that changes aspect ratio (IMAX scenes) is far more likely to show
+/// its full frame in at least one sample and keep it: the least aggressive crop wins.
+pub const CROP_SAMPLES: [f64; 9] = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9];
 /// Sample points for idet, 200 frames each.
 pub const IDET_SAMPLES: [f64; 2] = [0.3, 0.6];
 

@@ -1,5 +1,8 @@
 import { useState } from "react";
 import { api, type OriginalFile, PROFILE_LABELS, type ProfileId } from "../lib/api";
+import { ADD_HELP, PROFILE_HELP, PROFILE_NOTE, PROFILE_SUMMARY } from "../lib/help";
+import { ProfileLabel } from "../lib/ProfileLabel";
+import { InfoMark, Tip } from "../lib/Tip";
 import {
   type AddForm,
   buildOptions,
@@ -17,13 +20,43 @@ import { type EditTarget, useQueue } from "./store";
 const input =
   "w-full rounded border border-neutral-300 bg-white px-2 py-1 text-sm dark:border-neutral-600 dark:bg-neutral-800";
 
-function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
+function Field({ label, hint, help, children }: { label: string; hint?: string; help: string; children: React.ReactNode }) {
   return (
-    <label className="block text-sm">
-      <span className="mb-1 block text-neutral-600 dark:text-neutral-300">{label}</span>
-      {children}
-      {hint && <span className="mt-0.5 block text-xs text-neutral-500">{hint}</span>}
-    </label>
+    <Tip text={help}>
+      <label className="block text-sm">
+        <span className="mb-1 block text-neutral-600 dark:text-neutral-300">
+          {label}
+          <InfoMark />
+        </span>
+        {children}
+        {hint && <span className="mt-0.5 block text-xs text-neutral-500">{hint}</span>}
+      </label>
+    </Tip>
+  );
+}
+
+/** A checkbox option with its explanation on hover. */
+function Check({
+  checked,
+  onChange,
+  help,
+  children,
+}: {
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  help: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <Tip text={help} className="col-span-2">
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+        <span>
+          {children}
+          <InfoMark />
+        </span>
+      </label>
+    </Tip>
   );
 }
 
@@ -71,30 +104,37 @@ export function AddSheet({ paths, defaults, edit }: { paths: string[]; defaults:
 
         <div className="mt-4 grid grid-cols-3 gap-2" role="radiogroup" aria-label="Profile">
           {(Object.keys(PROFILE_LABELS) as ProfileId[]).map((p) => (
-            <button
-              key={p}
-              type="button"
-              role="radio"
-              aria-checked={form.profile === p}
-              onClick={() => set("profile", p)}
-              className={`rounded border px-2 py-2 text-sm font-medium whitespace-nowrap ${
-                form.profile === p
-                  ? "border-blue-600 bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-200"
-                  : "border-neutral-300 dark:border-neutral-600"
-              }`}
-            >
-              {PROFILE_LABELS[p]}
-            </button>
+            <Tip key={p} text={PROFILE_HELP[p]}>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={form.profile === p}
+                onClick={() => set("profile", p)}
+                className={`h-full w-full rounded border px-2 py-2 text-sm leading-tight font-medium ${
+                  form.profile === p
+                    ? "border-blue-600 bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-200"
+                    : "border-neutral-300 dark:border-neutral-600"
+                }`}
+              >
+                <ProfileLabel id={p} />
+              </button>
+            </Tip>
           ))}
         </div>
+        <p className="mt-2 text-sm text-neutral-700 dark:text-neutral-200" aria-live="polite">
+          {PROFILE_SUMMARY[form.profile]}
+        </p>
+        <p className="mt-0.5 text-xs text-neutral-500">{PROFILE_NOTE}</p>
         <p className="mt-1 text-xs text-neutral-500">
           An upscale-settings.json in the folder (or above it) still applies, e.g. {'{ "Content": "cg" }'}.
         </p>
 
-        <label className="mt-3 flex items-start gap-2 text-sm">
+        <Tip text={ADD_HELP.tracksOnly} className="mt-3 block">
+        <label className="flex items-start gap-2 text-sm">
           <input type="checkbox" className="mt-0.5" checked={form.tracksOnly} onChange={(e) => set("tracksOnly", e.target.checked)} />
           <span>
             Tracks only, no video encode
+            <InfoMark />
             <span className="block text-xs text-neutral-500">
               The audio and subtitles get the same treatment as an encode: languages kept, DD+ added where needed,
               tracks renamed, defaults set and the default audio first. The video is copied as it is. The profile
@@ -102,10 +142,12 @@ export function AddSheet({ paths, defaults, edit }: { paths: string[]; defaults:
             </span>
           </span>
         </label>
+        </Tip>
 
         <div className="mt-4">
           <Field
             label="Original file"
+            help={ADD_HELP.original}
             hint={`After the new file passes its ${form.tracksOnly ? "length check" : "frame and duration checks"}. Network drives have no Recycle Bin: deleted for good. Test clips never delete. The default is in Settings.`}
           >
             <select className={input} value={form.original} onChange={(e) => set("original", e.target.value as OriginalFile)}>
@@ -118,7 +160,7 @@ export function AddSheet({ paths, defaults, edit }: { paths: string[]; defaults:
           </Field>
         </div>
         <div className="mt-3">
-          <Field label="Lossless audio" hint={`${LOSSLESS_HINT} The default is in Settings.`}>
+          <Field label="Lossless audio" help={ADD_HELP.lossless} hint={`${LOSSLESS_HINT} The default is in Settings.`}>
             <select
               className={input}
               value={form.dropLossless ? "drop" : "keep"}
@@ -142,15 +184,15 @@ export function AddSheet({ paths, defaults, edit }: { paths: string[]; defaults:
           <div className="mt-2 grid grid-cols-2 gap-3">
             {!form.tracksOnly && (
               <>
-                <Field label="CRF" hint={`Default ${defaultCrf(form.profile)}`}>
+                <Field label="CRF" help={ADD_HELP.crf} hint={`Default ${defaultCrf(form.profile)}`}>
                   <input className={input} inputMode="numeric" value={form.crf} onChange={(e) => set("crf", e.target.value)} />
                 </Field>
-                <Field label="Preset" hint="Default 5">
+                <Field label="Preset" help={ADD_HELP.preset} hint="Default 5">
                   <input className={input} inputMode="numeric" value={form.preset} onChange={(e) => set("preset", e.target.value)} />
                 </Field>
                 {form.profile === "anime" ? (
                   <>
-                    <Field label="Denoise">
+                    <Field label="Denoise" help={ADD_HELP.denoise}>
                       <select className={input} value={form.denoise} onChange={(e) => set("denoise", e.target.value as AddForm["denoise"])}>
                         <option value="auto">Auto</option>
                         <option value="none">None</option>
@@ -158,7 +200,7 @@ export function AddSheet({ paths, defaults, edit }: { paths: string[]; defaults:
                         <option value="strong">Strong</option>
                       </select>
                     </Field>
-                    <Field label="Native resolution">
+                    <Field label="Native resolution" help={ADD_HELP.native}>
                       <select className={input} value={form.native} onChange={(e) => set("native", e.target.value as AddForm["native"])}>
                         <option value="auto">Auto</option>
                         <option value="off">Off</option>
@@ -167,47 +209,41 @@ export function AddSheet({ paths, defaults, edit }: { paths: string[]; defaults:
                   </>
                 ) : usesTopaz(form.profile) ? (
                   <div className="col-span-2">
-                    <Field label="Topaz tvai_up settings" hint="Blank = the default preset (Proteus 4)">
+                    <Field label="Topaz tvai_up settings" help={ADD_HELP.topaz} hint="Blank = the default preset (Proteus 4)">
                       <input className={input} value={form.topazFilter} onChange={(e) => set("topazFilter", e.target.value)} />
                     </Field>
                   </div>
                 ) : null}
               </>
             )}
-            <Field label="Default audio" hint={englishDefaults(form.profile) ? "Default eng" : "Default auto: eng if more channels, else jpn"}>
+            <Field label="Default audio" help={ADD_HELP.defaultAudio} hint={englishDefaults(form.profile) ? "Default eng" : "Default auto: eng if more channels, else jpn"}>
               <input className={input} value={form.defaultAudio} onChange={(e) => set("defaultAudio", e.target.value)} />
             </Field>
             <Field
               label="Default subtitles"
+              help={ADD_HELP.defaultSubtitles}
               hint={englishDefaults(form.profile) ? "Default none" : "Default auto: full subs for jpn, signs for eng"}
             >
               <input className={input} value={form.defaultSubtitles} onChange={(e) => set("defaultSubtitles", e.target.value)} />
             </Field>
             {!form.tracksOnly && (
               <>
-                <label className="col-span-2 flex items-center gap-2 text-sm">
-                  <input type="checkbox" checked={form.filmGrain} onChange={(e) => set("filmGrain", e.target.checked)} />
+                <Check checked={form.filmGrain} onChange={(v) => set("filmGrain", v)} help={ADD_HELP.filmGrain}>
                   Film grain synthesis
-                </label>
-                <label className="col-span-2 flex items-center gap-2 text-sm" title="Encodes in chunks of about 4 minutes at scene cuts; after closing the app or a crash it continues with the next chunk">
-                  <input type="checkbox" checked={form.resumable} onChange={(e) => set("resumable", e.target.checked)} />
+                </Check>
+                <Check checked={form.resumable} onChange={(v) => set("resumable", v)} help={ADD_HELP.resumable}>
                   Resumable encoding (survives closing the app)
-                </label>
-                <label
-                  className="col-span-2 flex items-center gap-2 text-sm"
-                  title="Compares the finished file with its source after the encode. Only for files that are encoded without upscaling (Anime AV1, Live action, 4K sources); it reads the whole file again."
-                >
-                  <input type="checkbox" checked={form.vmaf} onChange={(e) => set("vmaf", e.target.checked)} />
+                </Check>
+                <Check checked={form.vmaf} onChange={(v) => set("vmaf", v)} help={ADD_HELP.vmaf}>
                   Measure quality (VMAF, encode-only files)
-                </label>
-                <label className="col-span-2 flex items-center gap-2 text-sm">
-                  <input type="checkbox" checked={form.testClip} onChange={(e) => set("testClip", e.target.checked)} />
+                </Check>
+                <Check checked={form.testClip} onChange={(v) => set("testClip", v)} help={ADD_HELP.testClip}>
                   Test clip (30 s from the middle, video only)
-                </label>
+                </Check>
               </>
             )}
             <div className="col-span-2">
-              <Field label="Advanced (JSON)" hint='Any script setting, e.g. {"Temporal": true}'>
+              <Field label="Advanced (JSON)" help={ADD_HELP.advanced} hint='Any script setting, e.g. {"Temporal": true}'>
                 <textarea
                   className={`${input} h-16 font-mono text-xs`}
                   value={form.advanced}

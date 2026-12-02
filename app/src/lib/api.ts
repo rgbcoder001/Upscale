@@ -10,7 +10,7 @@ export type ProfileId = "anime-topaz" | "anime" | "anime-av1" | "cg" | "live";
 /** Button labels, in the order the Add sheet shows them (the default first). */
 export const PROFILE_LABELS: Record<ProfileId, string> = {
   "anime-topaz": "Anime (Topaz)",
-  anime: "Anime",
+  anime: "Anime (Real-CUGAN)",
   "anime-av1": "Anime AV1",
   cg: "CG",
   live: "Live action",

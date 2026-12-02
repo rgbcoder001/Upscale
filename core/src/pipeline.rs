@@ -641,11 +641,14 @@ impl RunEnv<'_> {
         }
         ep.raw("--- HandBrake log ---");
         let group = ProcessGroup::new()?;
-        let mut child = command(hb, &cmd::handbrake_args(&p.file.path, video_out, s, clip))
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(ep.stdio()?)
-            .spawn()?;
+        let mut child = command(
+            hb,
+            &cmd::handbrake_args(&p.file.path, video_out, s, p.crop, clip),
+        )
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(ep.stdio()?)
+        .spawn()?;
         group.add(&child)?;
         let pid = child.id();
         // HandBrake has no pump: pausing suspends its threads instead
@@ -984,7 +987,7 @@ impl RunEnv<'_> {
             .handbrake
             .as_deref()
             .expect("HandBrakeCLI found before the encode");
-        let args = cmd::handbrake_args(&p.file.path, Path::new("chunk.mkv"), s, None);
+        let args = cmd::handbrake_args(&p.file.path, Path::new("chunk.mkv"), s, p.crop, None);
         let joined: String = args
             .iter()
             .map(|a| a.to_string_lossy().into_owned())
@@ -1410,6 +1413,7 @@ impl RunEnv<'_> {
                 "  Source is {}: encoding with HandBrake, no upscaling.",
                 p.note
             ));
+            ep.info(&format!("  Crop: {}", p.crop_label()));
             if !s.tune.is_empty() {
                 ep.info(&format!("  HandBrake encoder tune: {}", s.tune));
             }
@@ -1882,8 +1886,14 @@ impl RunEnv<'_> {
         self.stage(&p.file.name, Stage::Quality);
         ep.info("  Measuring VMAF (every 5th frame) ...");
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
-        let crop = if passthrough { None } else { p.crop };
-        let args = cmd::vmaf_args(mkv, &p.file.path, crop, p.src.width, p.src.height, threads);
+        let args = cmd::vmaf_args(
+            mkv,
+            &p.file.path,
+            p.crop,
+            p.src.width,
+            p.src.height,
+            threads,
+        );
         let (_, _, log) = run_capture(&self.tools.ffmpeg, &args, &self.control).await?;
         match cmd::parse_vmaf(&log) {
             Some(vmaf) => {
