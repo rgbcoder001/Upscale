@@ -2,6 +2,35 @@
 
 Every Upscale release, newest first. Each section is the release's notes from `.github/release-notes/`, as shown on GitHub and in the app's update banner.
 
+## v0.10.7
+
+**One DD+ track when a Blu-ray has both DTS-HD MA and a DTS copy of it.** Many Blu-rays carry the same mix twice: lossless DTS-HD Master Audio, and a plain DTS version for older players. Upscale made a DD+ track from each, so the file had two identical DD+ tracks. The plain DTS copy is now dropped, and the one DD+ track is made from the lossless track.
+
+**Windows: ready.** **macOS (Apple Silicon): ready.**
+
+#### What changes
+
+- **A plain DTS track that repeats a lossless track is dropped**, with no DD+ made from it. It counts as a copy when it's in the same language as a kept DTS-HD MA, TrueHD (Atmos too), FLAC or PCM track, neither is commentary, and both have the same channels or both are 5.1 or more.
+- **The lossless track is kept as before**, with its DD+ 5.1 companion as the default. With Drop lossless on, only the DD+ track remains.
+- The plan and the log say why: `drop #2 DTS [eng] Surround 5.1 (lossy copy of the lossless track)`.
+
+#### What stays
+
+- A DTS track in another language, a stereo DTS beside a 5.1 lossless track (a different mix), and DTS commentary are all kept.
+- DTS that's the best track on the disc still gets its DD+ companion.
+- DTS-HD High Resolution, AC-3 and other lossy tracks are unchanged.
+
+#### Good to know
+
+- Jobs already in the queue get the new audio plan when 0.10.7 starts. A file that's already finished keeps its tracks; use Tracks only to redo them.
+
+#### Files
+
+- `Upscale_0.10.7_x64-setup.exe`: Windows installer (unsigned: SmartScreen may warn, More info → Run anyway).
+- `Upscale_0.10.7_aarch64.dmg`: macOS app (ad-hoc signed: right-click → Open the first time).
+- `upscale-cli.exe`, `upscale-cli-macos-arm64.tar.gz`: the command-line versions.
+- `latest.json`, `Upscale_0.10.7_aarch64.app.tar.gz`: used by the in-app updater.
+
 ## v0.10.6
 
 **Widescreen upscales fit inside 4K.** A letterboxed source that's wider than 16:9 after its black bars are cropped, such as a 2.39:1 film or series, used to be scaled to 2160 tall and came out wider than 4K: 1920×804 became 5158×2160. It's now fitted to the 4K width, 3840×1608, the size a 4K Blu-ray uses.
