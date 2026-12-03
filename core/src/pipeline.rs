@@ -1654,6 +1654,8 @@ impl RunEnv<'_> {
                     format!(" -> '{}'", t.new_name.as_deref().unwrap_or(""))
                 } else if tp.lossless_dropped.contains(&t.id) {
                     " (lossless; the DD+ track stands in for it)".to_string()
+                } else if tp.duplicates_dropped.contains(&t.id) {
+                    " (lossy copy of the lossless track)".to_string()
                 } else {
                     String::new()
                 };

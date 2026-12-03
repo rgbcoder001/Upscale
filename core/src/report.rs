@@ -148,6 +148,8 @@ fn file_lines_into(b: &Batch, p: &FilePlan, lines: &mut Vec<String>) {
             let mut l = track_label(t);
             if tp.lossless_dropped.contains(&t.id) {
                 l.push_str(" (lossless, DD+ instead)");
+            } else if tp.duplicates_dropped.contains(&t.id) {
+                l.push_str(" (lossy copy of the lossless track)");
             }
             l
         })

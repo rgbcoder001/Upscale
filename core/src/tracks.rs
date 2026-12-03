@@ -82,6 +82,10 @@ pub struct TrackPlan {
     /// Lossless tracks dropped because a DD+ track stands in for them (DropLossless).
     #[serde(default)]
     pub lossless_dropped: Vec<i64>,
+    /// Lossy DTS tracks dropped because a lossless track in the same language carries the
+    /// same mix (a Blu-ray's DTS-HD MA plus a separate plain DTS copy of it).
+    #[serde(default)]
+    pub duplicates_dropped: Vec<i64>,
 }
 
 impl TrackPlan {
@@ -191,12 +195,18 @@ pub fn plan_tracks(
     if audio_fallback {
         keep_audio = audio.iter().map(|t| t.id).collect();
     }
+    let duplicates_dropped: Vec<i64> = audio
+        .iter()
+        .filter(|t| keep_audio.contains(&t.id) && is_lossy_copy(t, &audio, &keep_audio))
+        .map(|t| t.id)
+        .collect();
+    keep_audio.retain(|id| !duplicates_dropped.contains(id));
 
     let eac3 = audio_streams
         .iter()
         .filter_map(|s| {
             let codec = s.codec_name.to_lowercase();
-            if !wants_eac3(&codec) {
+            if !wants_eac3(&codec) || duplicates_dropped.contains(&s.index) {
                 return None;
             }
             let lang = iso_lang(s.language.as_deref(), None);
@@ -243,7 +253,34 @@ pub fn plan_tracks(
             .find(|t| t.kind == "video")
             .map_or(0, |t| t.id),
         lossless_dropped: Vec::new(),
+        duplicates_dropped,
     }
+}
+
+/// mkvmerge's names for lossless audio: `DTS-HD Master Audio`, TrueHD (Atmos too), FLAC, PCM.
+fn is_lossless(codec: &str) -> bool {
+    let c = codec.to_ascii_lowercase();
+    c.contains("master audio") || is_truehd(&c) || c.contains("flac") || c.contains("pcm")
+}
+
+/// A plain DTS track (`DTS`, `DTS-ES`) that repeats a kept lossless track: same language,
+/// neither is commentary, and the same channels, or 5.1 or more on both. Blu-rays often carry
+/// a DTS copy of the DTS-HD MA mix for old players; it would only add a second, identical
+/// DD+ track. A stereo DTS beside a 5.1 lossless track is a different mix and stays.
+fn is_lossy_copy(t: &Track, audio: &[Track], keep: &[i64]) -> bool {
+    let c = t.codec.to_ascii_lowercase();
+    let plain_dts = c.starts_with("dts") && !c.contains("-hd") && !c.contains("express");
+    if !plain_dts || COMMENTARY.is_match(t.name()) {
+        return false;
+    }
+    audio.iter().any(|o| {
+        o.id != t.id
+            && keep.contains(&o.id)
+            && is_lossless(&o.codec)
+            && o.iso == t.iso
+            && !COMMENTARY.is_match(o.name())
+            && (o.channels == t.channels || (o.channels >= 6 && t.channels >= 6))
+    })
 }
 
 /// The name a kept subtitle track gets: its language and what kind of track it is, e.g.
@@ -806,6 +843,94 @@ mod tests {
         let p = plan_tracks(&tracks, &[], &langs(&["eng"]));
         let d = default_tracks(&p, &["eng"], AUTO, AUTO);
         assert_eq!((d.eac3, d.audio_id), (Some(0), None));
+    }
+
+    #[test]
+    fn a_dts_copy_of_the_dts_hd_track_is_dropped_with_no_dd_plus() {
+        // The Blu-ray that showed it: DTS-HD MA 5.1 and a DTS 5.1 copy, both English
+        let tracks = [
+            mkv(0, "video", "AVC", "und", 0, None, false),
+            mkv(
+                1,
+                "audio",
+                "DTS-HD Master Audio",
+                "eng",
+                6,
+                Some("Surround 5.1"),
+                false,
+            ),
+            mkv(2, "audio", "DTS", "eng", 6, Some("Surround 5.1"), false),
+        ];
+        let streams = [
+            stream(1, "dts", Some("DTS-HD MA"), 6, "eng", Some("Surround 5.1")),
+            stream(2, "dts", Some("DTS"), 6, "eng", Some("Surround 5.1")),
+        ];
+        let p = plan_tracks(&tracks, &streams, &langs(&["eng"]));
+        assert_eq!(p.keep_audio, [1]);
+        assert_eq!(p.duplicates_dropped, [2]);
+        let made: Vec<i64> = p.eac3.iter().map(|e| e.stream_index).collect();
+        assert_eq!(made, [1], "one DD+ track, from the DTS-HD MA");
+
+        // DropLossless then keeps only that DD+
+        let mut p = plan_tracks(&tracks, &streams, &langs(&["eng"]));
+        p.drop_lossless();
+        assert!(p.keep_audio.is_empty() && p.eac3.len() == 1);
+
+        // 7.1 lossless with a 5.1 DTS copy, and TrueHD with one, are duplicates too
+        for (codec, ch) in [("DTS-HD Master Audio", 8), ("TrueHD Atmos", 8), ("FLAC", 6)] {
+            let t = [
+                mkv(1, "audio", codec, "eng", ch, None, false),
+                mkv(2, "audio", "DTS", "eng", 6, None, false),
+            ];
+            assert_eq!(
+                plan_tracks(&t, &[], &langs(&["eng"])).duplicates_dropped,
+                [2],
+                "{codec}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_dts_track_that_is_not_a_copy_stays() {
+        let keep = |tracks: &[MkvTrack]| plan_tracks(tracks, &[], &langs(&["all"]));
+        // Other language
+        let p = keep(&[
+            mkv(1, "audio", "DTS-HD Master Audio", "eng", 6, None, false),
+            mkv(2, "audio", "DTS", "jpn", 6, None, false),
+        ]);
+        assert!(p.duplicates_dropped.is_empty());
+        // A stereo mix beside a 5.1 lossless track
+        let p = keep(&[
+            mkv(1, "audio", "DTS-HD Master Audio", "eng", 6, None, false),
+            mkv(2, "audio", "DTS", "eng", 2, None, false),
+        ]);
+        assert!(p.duplicates_dropped.is_empty());
+        // Commentary
+        let p = keep(&[
+            mkv(1, "audio", "DTS-HD Master Audio", "eng", 6, None, false),
+            mkv(2, "audio", "DTS", "eng", 6, Some("Commentary"), false),
+        ]);
+        assert!(p.duplicates_dropped.is_empty());
+        // No lossless track: the DTS is the best there is
+        let p = keep(&[
+            mkv(1, "audio", "DTS", "eng", 6, None, false),
+            mkv(2, "audio", "AC-3", "eng", 6, None, false),
+        ]);
+        assert!(p.duplicates_dropped.is_empty() && p.keep_audio == [1, 2]);
+        // DTS-HD High Resolution is lossy but not a plain copy
+        let p = keep(&[
+            mkv(1, "audio", "DTS-HD Master Audio", "eng", 8, None, false),
+            mkv(
+                2,
+                "audio",
+                "DTS-HD High Resolution Audio",
+                "eng",
+                6,
+                None,
+                false,
+            ),
+        ]);
+        assert!(p.duplicates_dropped.is_empty());
     }
 
     #[test]
