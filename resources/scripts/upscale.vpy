@@ -28,6 +28,8 @@
 #   temporal           1 = temporal stabilisation              (default 0)
 #   temporal_strength  0 = default for the method in use
 #   height             output height              (default 2160)
+#   width              widest output allowed; a wider picture is fitted to this width and
+#                      comes out shorter than height (default 0 = no limit)
 #   start / frames     test-clip range (frames 0 = whole episode)
 
 import os
@@ -118,6 +120,7 @@ onnx = arg("onnx", "")
 noise = int(arg("noise", "-1"))
 matrix_in = arg("matrix", "709")
 target_h = int(arg("height", "2160"))
+max_w = int(arg("width", "0"))
 start = int(arg("start", "0"))
 frames = int(arg("frames", "0"))
 ivtc = arg("ivtc", "off").lower()
@@ -189,8 +192,13 @@ if any(crop):
 if frames > 0:
     clip = clip[start:start + frames]
 
-# Output size: display aspect (sample aspect ratio applied), exact target height, mod-2 width
+# Output size: display aspect (sample aspect ratio applied), exact target height, mod-2 width.
+# A picture wider than width x height (2.39:1 scope after its bars are cropped) is fitted to
+# the width instead, e.g. 1920x804 -> 3840x1608, not 5158x2160 (past AV1 level 5.1).
 out_w = max(2, round(clip.width * sar * target_h / clip.height / 2) * 2)
+if max_w > 0 and out_w > max_w:
+    out_w = max_w
+    target_h = max(2, round(clip.height * max_w / (clip.width * sar) / 2) * 2)
 
 
 # ── stages ───────────────────────────────────────────────────────────────────

@@ -86,6 +86,11 @@ pub fn vpy_args(
         pairs.push(format!("fps={}", p.src.avg_frame_rate).into());
         pairs.push(format!("seconds={}", p.src.duration).into());
     }
+    // Only when the picture is fitted to the width: the arguments are part of the resume key,
+    // so encodes that aren't affected keep resuming across versions
+    if p.upscale && p.route == crate::plan::Route::Upscale && p.out_h < s.height {
+        pairs.push(format!("width={}", p.out_w).into());
+    }
     if b.model == Model::Onnx && !topaz {
         pairs.push(joined("onnx=", b.onnx.as_deref().unwrap_or(Path::new(""))));
     }
@@ -967,6 +972,30 @@ mod tests {
         let (b, p) = demo_show(json!({ "Content": "anime-av1" }));
         let args = strings(&vpy_args(&b, &p, mlrt, mlrt, false));
         assert!(args.contains(&"mode=prep".to_string()));
+        assert!(!args.iter().any(|a| a.starts_with("width=")));
+    }
+
+    #[test]
+    fn a_scope_picture_tells_the_script_its_fitted_size() {
+        let (b, mut p) = demo_show(json!({}));
+        let mlrt = Path::new(r"C:\w4lcs-mlrt");
+        assert!(
+            !strings(&vpy_args(&b, &p, mlrt, mlrt, false))
+                .iter()
+                .any(|a| a.starts_with("width=")),
+            "16:9 keeps its resume key"
+        );
+        p.crop = Some(Crop {
+            l: 0,
+            r: 0,
+            t: 138,
+            b: 138,
+        });
+        (p.out_w, p.out_h) = crate::plan::upscale_size(1920.0, 804, 2160);
+        let args = strings(&vpy_args(&b, &p, mlrt, mlrt, false));
+        assert!(
+            args.contains(&"width=3840".to_string()) && args.contains(&"height=2160".to_string())
+        );
     }
 
     #[test]
