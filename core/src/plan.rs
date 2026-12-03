@@ -30,6 +30,26 @@ pub enum Route {
     Skip,
 }
 
+/// The widest upscale for a target height: 16:9 (3840 for 2160).
+pub fn max_width(height: u32) -> u32 {
+    (round_even(height as f64 * 16.0 / 9.0 / 2.0) * 2) as u32
+}
+
+/// Upscale size for a cropped picture `display_w` wide (sample aspect ratio applied) and
+/// `h` tall: the target height, unless that makes it wider than 16:9, when it is fitted to
+/// the full width instead. A 2.39:1 film cropped to 1920x804 becomes 3840x1608, not
+/// 5158x2160, which is past AV1 level 5.1 and too big for most TVs and streaming boxes to
+/// play. Matches `upscale.vpy`.
+pub fn upscale_size(display_w: f64, h: u32, height: u32) -> (u32, u32) {
+    let w = (round_even(display_w * height as f64 / h as f64 / 2.0) * 2).max(0) as u32;
+    let max_w = max_width(height);
+    if w <= max_w {
+        return (w, height);
+    }
+    let fitted = (round_even(h as f64 * max_w as f64 / display_w / 2.0) * 2).max(2) as u32;
+    (max_w, fitted)
+}
+
 /// Descale settings for the native-resolution step (`native_height` 0 = off).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -298,7 +318,7 @@ pub fn plan_file(
         p.out_w = cw as u32;
         p.out_h = ch;
     } else if ch > 0 {
-        p.out_w = (round_even(cw * sar * s.height as f64 / ch as f64 / 2.0) * 2).max(0) as u32;
+        (p.out_w, p.out_h) = upscale_size(cw * sar, ch, s.height);
     }
 
     // After decimation there are 4 frames for every 5 in the source
@@ -388,6 +408,31 @@ mod tests {
         assert!(p.auto_noise && p.auto_native);
         assert_eq!(p.crop_label(), "none");
         assert_eq!(p.native_note, "off");
+    }
+
+    #[test]
+    fn scope_films_fit_the_4k_width() {
+        let letterbox = Crop {
+            l: 0,
+            r: 0,
+            t: 138,
+            b: 138,
+        };
+        let p = plan_file(
+            &resolved(json!({})),
+            Model::Cugan,
+            file(),
+            src(1920, 1080, "h264", 23.976),
+            &Fixed(Some(letterbox), None),
+        );
+        assert_eq!(p.route, Route::Upscale);
+        assert_eq!((p.out_w, p.out_h), (3840, 1608), "not 5158x2160");
+
+        // 1.85:1 is wider than 16:9 too; 16:9 and narrower reach the full height
+        assert_eq!(upscale_size(1920.0, 1038, 2160), (3840, 2076));
+        assert_eq!(upscale_size(1440.0, 1080, 2160), (2880, 2160));
+        assert_eq!(upscale_size(1920.0, 1080, 2160), (3840, 2160));
+        assert_eq!(max_width(1440), 2560);
     }
 
     #[test]

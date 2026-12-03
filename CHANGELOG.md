@@ -2,6 +2,31 @@
 
 Every Upscale release, newest first. Each section is the release's notes from `.github/release-notes/`, as shown on GitHub and in the app's update banner.
 
+## v0.10.6
+
+**Widescreen upscales fit inside 4K.** A letterboxed source that's wider than 16:9 after its black bars are cropped, such as a 2.39:1 film or series, used to be scaled to 2160 tall and came out wider than 4K: 1920×804 became 5158×2160. It's now fitted to the 4K width, 3840×1608, the size a 4K Blu-ray uses.
+
+**Windows: ready.** **macOS (Apple Silicon): ready.**
+
+#### What changes
+
+- **Upscales are never wider than 3840.** A picture wider than 16:9 is scaled to 3840 wide and keeps its shape, so it comes out shorter than 2160: 2.39:1 → 3840×1608, 1.85:1 → 3840×2076. 16:9 and narrower pictures (4:3, pillarboxed) are unchanged and still reach 2160 tall.
+- **Plays on 4K TVs and streaming boxes.** 5158×2160 is past AV1 level 5.1, the most most TVs, Fire TV, Shield and Apple TV decode, so those files could refuse to play or be transcoded by the server. Fitted files are level 5.1.
+- **Smaller and faster.** About a quarter fewer pixels to upscale and encode for a 2.39:1 source, with nothing lost on a 4K screen, which shows 3840 wide.
+- The same rule applies to every upscale profile: Topaz, Real-CUGAN and ONNX models.
+
+#### Good to know
+
+- Files already made at 5158×2160 aren't changed. Encode them again to get the fitted size.
+- A paused upscale of a source wider than 16:9 started on 0.10.5 starts over on 0.10.6, because its size changes. Other paused encodes resume where they stopped.
+
+#### Files
+
+- `Upscale_0.10.6_x64-setup.exe`: Windows installer (unsigned: SmartScreen may warn, More info → Run anyway).
+- `Upscale_0.10.6_aarch64.dmg`: macOS app (ad-hoc signed: right-click → Open the first time).
+- `upscale-cli.exe`, `upscale-cli-macos-arm64.tar.gz`: the command-line versions.
+- `latest.json`, `Upscale_0.10.6_aarch64.app.tar.gz`: used by the in-app updater.
+
 ## v0.10.5
 
 **HDR is kept at every size, 4K encodes lose their black bars, and every option explains itself.** An HDR source below 4K used to be upscaled and labelled SDR, so it played back washed out. It's now encoded with HandBrake at its own size with its HDR kept. HandBrake encodes crop black bars. Every option in the Add sheet, Rip sheet and Settings has a tooltip.
