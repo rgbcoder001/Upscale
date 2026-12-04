@@ -159,6 +159,13 @@ fn file_lines_into(b: &Batch, p: &FilePlan, lines: &mut Vec<String>) {
         audio.push_str(&format!(" | drop {}", drop_a.join("; ")));
     }
     lines.push(audio);
+    if !tp.images_dropped.is_empty() {
+        let names: Vec<&str> = tp.images_dropped.iter().map(|(_, n)| n.as_str()).collect();
+        lines.push(format!(
+            "  Pictures:  drop {} (cover art)",
+            names.join(", ")
+        ));
+    }
     for (i, e) in tp.eac3.iter().enumerate() {
         lines.push(format!(
             "  EAC3:      #{} {} {}ch -> '{}' {}{}",

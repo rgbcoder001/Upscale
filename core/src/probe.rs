@@ -61,8 +61,9 @@ pub struct SourceInfo {
 #[serde(rename_all = "camelCase")]
 pub struct MkvTrack {
     pub id: i64,
-    /// `video`, `audio` or `subtitles`.
+    /// `video`, `audio` or `subtitles`, or `attachment` for an attached file (its own ids).
     pub kind: String,
+    /// The codec; an attachment's MIME type, e.g. `image/jpeg` or `font/ttf`.
     pub codec: String,
     pub language: Option<String>,
     pub language_ietf: Option<String>,
@@ -204,9 +205,20 @@ pub fn parse_source_info(streams_json: &str, frame_json: &str) -> Result<SourceI
     })
 }
 
-/// Tracks from `mkvmerge -J`.
+/// Tracks from `mkvmerge -J`, then its attachments (kind `attachment`, name = file name).
 pub fn parse_mkvmerge(json: &str) -> Result<Vec<MkvTrack>> {
     let info: Value = serde_json::from_str(json)?;
+    let attachments = list(&info, "attachments").iter().map(|a| MkvTrack {
+        id: get_int(a, "id"),
+        kind: "attachment".into(),
+        codec: get_str(a, "content_type").unwrap_or_default(),
+        language: None,
+        language_ietf: None,
+        audio_channels: 0,
+        track_name: get_str(a, "file_name"),
+        forced: false,
+        bytes: u64::try_from(get_int(a, "size")).ok().filter(|&b| b > 0),
+    });
     Ok(list(&info, "tracks")
         .iter()
         .map(|t| {
@@ -226,6 +238,7 @@ pub fn parse_mkvmerge(json: &str) -> Result<Vec<MkvTrack>> {
                     .filter(|&b| b > 0),
             }
         })
+        .chain(attachments)
         .collect())
 }
 

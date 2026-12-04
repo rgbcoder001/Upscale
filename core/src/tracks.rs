@@ -86,6 +86,11 @@ pub struct TrackPlan {
     /// same mix (a Blu-ray's DTS-HD MA plus a separate plain DTS copy of it).
     #[serde(default)]
     pub duplicates_dropped: Vec<i64>,
+    /// The source's picture attachments (cover art) as (attachment id, file name), left out of
+    /// the output so Windows and players show the video's own frame. Fonts, which styled
+    /// subtitles need, stay.
+    #[serde(default)]
+    pub images_dropped: Vec<(i64, String)>,
 }
 
 impl TrackPlan {
@@ -254,7 +259,23 @@ pub fn plan_tracks(
             .map_or(0, |t| t.id),
         lossless_dropped: Vec::new(),
         duplicates_dropped,
+        images_dropped: tracks
+            .iter()
+            .filter_map(|t| {
+                let name = t.track_name.clone().unwrap_or_default();
+                (t.kind == "attachment" && is_image(&t.codec, &name)).then_some((t.id, name))
+            })
+            .collect(),
     }
+}
+
+/// A picture attachment (cover art), by MIME type or, when that's missing, file extension.
+fn is_image(content_type: &str, file_name: &str) -> bool {
+    let name = file_name.to_ascii_lowercase();
+    content_type.to_ascii_lowercase().starts_with("image/")
+        || [".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"]
+            .iter()
+            .any(|e| name.ends_with(e))
 }
 
 /// mkvmerge's names for lossless audio: `DTS-HD Master Audio`, TrueHD (Atmos too), FLAC, PCM.
@@ -888,6 +909,31 @@ mod tests {
                 "{codec}"
             );
         }
+    }
+
+    #[test]
+    fn cover_art_is_dropped_and_fonts_stay() {
+        let json = r#"{"tracks": [
+            {"id": 0, "type": "video", "codec": "AVC/H.264/MPEG-4p10", "properties": {}},
+            {"id": 1, "type": "audio", "codec": "AC-3", "properties": {"language": "eng", "audio_channels": 6}}
+          ],
+          "attachments": [
+            {"id": 1, "file_name": "small_cover.jpg", "content_type": "image/jpeg", "size": 5037},
+            {"id": 2, "file_name": "Nunito-Bold.ttf", "content_type": "font/ttf", "size": 132148},
+            {"id": 3, "file_name": "cover_land.PNG", "content_type": "", "size": 24552}
+          ]}"#;
+        let tracks = parse_mkvmerge(json).unwrap();
+        assert_eq!(tracks.len(), 5);
+        let p = plan_tracks(&tracks, &[], &langs(&["eng"]));
+        assert_eq!(
+            p.images_dropped,
+            [
+                (1, "small_cover.jpg".to_string()),
+                (3, "cover_land.PNG".to_string())
+            ]
+        );
+        assert_eq!(p.keep_audio, [1], "attachment ids aren't track ids");
+        assert!(p.sub_tracks.is_empty() && p.audio_tracks.len() == 1);
     }
 
     #[test]

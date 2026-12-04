@@ -1678,6 +1678,9 @@ impl RunEnv<'_> {
                     if keep { "keep" } else { "drop" }
                 ));
             }
+            for (id, name) in &tp.images_dropped {
+                ep.info(&format!("  Attachment #{id} {name} -- drop (cover art)"));
+            }
 
             // ── 5. EAC3 companion tracks ──
             self.stage(&p.file.name, Stage::Audio);
