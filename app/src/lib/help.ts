@@ -32,6 +32,8 @@ export const PROFILE_NOTE = HANDBRAKE_RULE;
 export const ADD_HELP = {
   tracksOnly:
     "Leaves the video exactly as it is and only redoes the audio and subtitles: keeps your languages, adds DD+ 5.1 where needed, renames tracks and sets the defaults. Takes minutes, not hours.",
+  rebuildDdPlus:
+    "For files an older version of Upscale made: the DD+ track is made again from the lossless track in its language (TrueHD, DTS-HD MA, FLAC or PCM), so it gets the current DD+ encode, and the old DD+ track is dropped. A language with no lossless track keeps its DD+. Commentary isn't touched.",
   original:
     "What happens to the source once the new file passes its checks. Keep leaves both; Delete sends the source to the Recycle Bin; Replace puts the new file in its place under the same name. Network drives have no Recycle Bin, so deleting there is permanent.",
   lossless:

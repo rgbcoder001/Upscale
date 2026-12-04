@@ -16,7 +16,7 @@ use crate::process::Runner;
 use crate::settings::{self, Analysis, Backend, Model, Resolved};
 use crate::tools::vapoursynth::{DEBAND_PLUGINS, test_vapoursynth};
 use crate::tools::{ProbeTools, find_scripts_dir};
-use crate::tracks::plan_tracks;
+use crate::tracks::plan_tracks_with;
 use crate::{Error, Result};
 
 #[derive(Debug, Clone, Serialize)]
@@ -298,7 +298,12 @@ pub fn prepare_files(
     for (file, probe) in videos.into_iter().zip(probed) {
         let mut p = plan_file(&resolved, model, file, probe.src?, &analyzer);
         if p.route != Route::Skip {
-            let mut tp = plan_tracks(&probe.tracks?, &probe.audio?, &s.keep_languages);
+            let mut tp = plan_tracks_with(
+                &probe.tracks?,
+                &probe.audio?,
+                &s.keep_languages,
+                s.rebuild_dd_plus,
+            );
             if s.drop_lossless {
                 tp.drop_lossless();
             }

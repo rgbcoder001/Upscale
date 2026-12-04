@@ -4,20 +4,23 @@ Every Upscale release, newest first. Each section is the release's notes from `.
 
 ## v0.10.8
 
-**Cover art is removed from finished files.** Some MKVs carry pictures as attachments, such as `cover.jpg`. Windows Explorer, its details pane and some players show that picture instead of a frame from the video. Upscale now leaves them out of every file it makes.
+**Cover art is removed from finished files, and Tracks only can rebuild DD+.** Some MKVs carry cover pictures that Windows and players show instead of the video; those are now left out. A new Tracks only option makes the DD+ track again from the lossless track, so files made by an older version get the current DD+ encode without encoding the video again.
 
 **Windows: ready.** **macOS (Apple Silicon): ready.**
 
-#### What changes
+#### Rebuild DD+ from the lossless track
 
-- **Picture attachments are dropped**: JPEG, PNG, WebP, BMP and GIF, found by their type or, when that's missing, their file name. Windows and players then show the video itself.
+- **A new option under Tracks only** in the Add sheet. When a file already has a DD+ track and still has the lossless track it came from (TrueHD, Atmos too, DTS-HD MA, FLAC or PCM), a new DD+ 5.1 is made from the lossless track and the old DD+ track is dropped.
+- **Files from earlier versions catch up**: DD+ from 7.1 TrueHD uses the track's own 5.1 mix (0.10.4), and a DTS copy of a DTS-HD MA track no longer gets a second DD+ (0.10.7).
+- **Left as it is**: a language with no lossless track keeps its DD+ (for example after Drop lossless), DD+ made from plain DTS stays, and commentary isn't touched.
+- The plan and the log say what's replaced: `drop #3 E-AC-3 [eng] English - DD+ 5.1 (made again from the lossless track)`.
+
+#### Cover art is dropped
+
+- **Picture attachments are left out** of every file Upscale makes: JPEG, PNG, WebP, BMP and GIF, found by their type or, when that's missing, their file name. Windows Explorer, its details pane and players then show the video itself.
 - **Fonts are kept.** Anime releases attach the fonts their styled subtitles need, and those still come along.
 - The plan and the log list what's dropped: `Pictures: drop cover.jpg, cover_land.jpg (cover art)`.
-- Applies to every profile and to Tracks only.
-
-#### Good to know
-
-- Rips from MakeMKV don't contain cover art, so this matters for files that came from elsewhere. Files already finished keep their pictures; run Tracks only on them to remove the pictures.
+- Rips from MakeMKV don't contain cover art, so this matters for files that came from elsewhere. Running Tracks only on a finished file removes its pictures.
 
 #### Files
 

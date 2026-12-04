@@ -143,6 +143,26 @@ export function AddSheet({ paths, defaults, edit }: { paths: string[]; defaults:
           </span>
         </label>
         </Tip>
+        {form.tracksOnly && (
+          <Tip text={ADD_HELP.rebuildDdPlus} className="ml-6 mt-2 block">
+            <label className="flex items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={form.rebuildDdPlus}
+                onChange={(e) => set("rebuildDdPlus", e.target.checked)}
+              />
+              <span>
+                Rebuild DD+ from the lossless track
+                <InfoMark />
+                <span className="block text-xs text-neutral-500">
+                  Replaces a DD+ track an older version made with a new one, where the file still has the lossless
+                  track it came from.
+                </span>
+              </span>
+            </label>
+          </Tip>
+        )}
 
         <div className="mt-4">
           <Field

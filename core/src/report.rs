@@ -150,6 +150,8 @@ fn file_lines_into(b: &Batch, p: &FilePlan, lines: &mut Vec<String>) {
                 l.push_str(" (lossless, DD+ instead)");
             } else if tp.duplicates_dropped.contains(&t.id) {
                 l.push_str(" (lossy copy of the lossless track)");
+            } else if tp.dd_plus_replaced.contains(&t.id) {
+                l.push_str(" (made again from the lossless track)");
             }
             l
         })

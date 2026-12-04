@@ -33,6 +33,8 @@ export interface AddForm {
   profile: ProfileId;
   /** Tracks only: audio and subtitles redone, the video copied as it is (no encode). */
   tracksOnly: boolean;
+  /** With Tracks only: make the DD+ track again from the lossless one, replacing the old DD+. */
+  rebuildDdPlus: boolean;
   crf: string;
   preset: string;
   denoise: "auto" | "none" | "light" | "strong";
@@ -58,6 +60,7 @@ export function defaultForm(profile: ProfileId, original: OriginalFile = "keep",
   return {
     profile,
     tracksOnly: false,
+    rebuildDdPlus: false,
     crf: "",
     preset: "",
     denoise: "auto",
@@ -105,6 +108,10 @@ export function formFromOptions(options: Record<string, unknown>, fallback: Prof
   if (o.TracksOnly === true) {
     f.tracksOnly = true;
     delete o.TracksOnly;
+    if (o.RebuildDdPlus === true) {
+      f.rebuildDdPlus = true;
+      delete o.RebuildDdPlus;
+    }
   }
   if (Number.isInteger(o.Crf)) f.crf = String(take("Crf"));
   if (Number.isInteger(o.Preset)) f.preset = String(take("Preset"));
@@ -166,6 +173,7 @@ export function buildOptions(f: AddForm): Record<string, unknown> {
   // The profile still picks the default-track rules; the video settings don't apply
   const video = !f.tracksOnly;
   if (f.tracksOnly) o.TracksOnly = true;
+  if (f.tracksOnly && f.rebuildDdPlus) o.RebuildDdPlus = true;
   if (video && f.crf.trim()) o.Crf = int(f.crf, "CRF");
   if (video && f.preset.trim()) o.Preset = int(f.preset, "Preset");
   if (!video) {

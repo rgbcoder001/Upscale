@@ -1127,6 +1127,7 @@ mod tests {
             lossless_dropped: vec![],
             duplicates_dropped: vec![],
             images_dropped: vec![],
+            dd_plus_replaced: vec![],
         };
         let new_tracks: Vec<NewTrack> = ["spa", "eng"]
             .iter()
