@@ -12,6 +12,26 @@ export interface EditTarget {
 
 export type View = "queue" | "settings";
 
+const FOLDED_KEY = "upscale.foldedGroups";
+
+/** Folded season groups, remembered between sessions (best effort: storage can be off). */
+function loadFolded(): string[] {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(FOLDED_KEY) ?? "[]");
+    return Array.isArray(v) ? v.filter((k): k is string => typeof k === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveFolded(keys: string[]) {
+  try {
+    localStorage.setItem(FOLDED_KEY, JSON.stringify(keys));
+  } catch {
+    // Not remembered; the groups still fold for this session
+  }
+}
+
 interface QueueStore {
   snapshot: QueueSnapshot;
   selectedId: string | null;
@@ -40,6 +60,11 @@ interface QueueStore {
   setReveal: (id: string | null) => void;
   /** Selects every row (Ctrl/Cmd-A). */
   selectAll: () => void;
+  /** Selects these rows (a group's episodes), the first one's panel open. */
+  selectMany: (ids: string[]) => void;
+  /** Season groups that are folded (their `series.key`). */
+  folded: string[];
+  setFolded: (key: string, folded: boolean) => void;
 }
 
 export const useQueue = create<QueueStore>((set) => ({
@@ -52,6 +77,7 @@ export const useQueue = create<QueueStore>((set) => ({
   pendingDisc: null,
   currentDisc: null,
   reveal: null,
+  folded: loadFolded(),
   apply: (e) =>
     set((s) => {
       switch (e.type) {
@@ -100,5 +126,12 @@ export const useQueue = create<QueueStore>((set) => ({
       const ids = s.snapshot.jobs.map((j) => j.id);
       if (ids.length === 0) return {};
       return { checked: ids, selectedId: s.selectedId && ids.includes(s.selectedId) ? s.selectedId : ids[0] };
+    }),
+  selectMany: (ids) => set(ids.length === 0 ? {} : { checked: ids, selectedId: ids[0] }),
+  setFolded: (key, folded) =>
+    set((s) => {
+      const next = folded ? (s.folded.includes(key) ? s.folded : [...s.folded, key]) : s.folded.filter((k) => k !== key);
+      saveFolded(next);
+      return { folded: next };
     }),
 }));

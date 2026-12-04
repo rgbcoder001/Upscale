@@ -12,6 +12,7 @@ pub mod color;
 pub mod disc;
 pub mod disk;
 pub mod drives;
+pub mod episodes;
 pub mod error;
 pub mod event;
 pub mod files;

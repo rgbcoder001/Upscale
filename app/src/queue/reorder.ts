@@ -1,12 +1,17 @@
 // Reordering the queue by dragging a row's handle (QueueView).
 
-/** The insertion point under the pointer: before a row in its top half, after it in the bottom half. */
+/**
+ * The insertion point under the pointer: before a row in its top half, after it in the bottom
+ * half. A group header says where "after" is (`data-queue-end`): past its last episode when it's
+ * folded, before its first one when it's open.
+ */
 export function insertionAt(x: number, y: number): number | null {
   const row = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-queue-index]");
   if (!row) return null;
   const i = Number(row.dataset.queueIndex);
+  const after = row.dataset.queueEnd !== undefined ? Number(row.dataset.queueEnd) : i + 1;
   const r = row.getBoundingClientRect();
-  return y > r.top + r.height / 2 ? i + 1 : i;
+  return y > r.top + r.height / 2 ? after : i;
 }
 
 /** Where a job dragged from `from` to insertion point `over` ends up once it's out of its old place. */

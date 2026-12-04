@@ -22,7 +22,7 @@ function job(over: Partial<Job>): Job {
 
 describe("App", () => {
   beforeEach(() =>
-    useQueue.setState({ snapshot: emptySnapshot, selectedId: null, checked: [], view: "queue", pendingAdd: null, pendingEdit: null }),
+    useQueue.setState({ snapshot: emptySnapshot, selectedId: null, checked: [], view: "queue", pendingAdd: null, pendingEdit: null, folded: [] }),
   );
 
   it("opens on an empty queue", () => {
@@ -246,5 +246,39 @@ describe("App", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry failed" }));
     expect(retryFailed).toHaveBeenCalled();
     for (const spy of [retry, remove, retryFailed]) spy.mockRestore();
+  });
+
+  it("groups a season's episodes under a header that folds and moves them together", async () => {
+    const moveMany = vi.spyOn(api, "moveMany").mockResolvedValue(undefined);
+    render(<App />);
+    await act(async () => {});
+    const ep = (id: string, n: number, extra: Partial<Job> = {}) =>
+      job({ id, name: `Loki S01E0${n}.mkv`, series: { key: "loki|1", show: "Loki", season: 1, episode: n }, ...extra });
+    act(() =>
+      useQueue.getState().apply({
+        type: "queue",
+        snapshot: { ...emptySnapshot, jobs: [job({ id: "f", name: "film.mkv" }), ep("a", 1, { state: "done" }), ep("b", 2), ep("c", 3)] },
+      }),
+    );
+    expect(screen.getByText("1 of 3 done")).toBeInTheDocument();
+    // Inside the group the show isn't repeated
+    expect(screen.getByText("S01E02.mkv")).toBeInTheDocument();
+    const fold = screen.getByRole("button", { name: "Hide the episodes of Loki" });
+    expect(fold).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(fold);
+    expect(screen.queryByText("S01E02.mkv")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Show the episodes of Loki" })).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(screen.getByRole("button", { name: /^Move to top.*: Loki$/ }));
+    await act(async () => {});
+    expect(moveMany).toHaveBeenCalledWith(["a", "b", "c"], 0);
+    // A folded season stays folded when it moves
+    act(() =>
+      useQueue.getState().apply({
+        type: "queue",
+        snapshot: { ...emptySnapshot, jobs: [ep("a", 1, { state: "done" }), ep("b", 2), ep("c", 3), job({ id: "f", name: "film.mkv" })] },
+      }),
+    );
+    expect(screen.getByRole("button", { name: "Show the episodes of Loki" })).toBeInTheDocument();
+    moveMany.mockRestore();
   });
 });
