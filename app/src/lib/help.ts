@@ -32,6 +32,8 @@ export const PROFILE_NOTE = HANDBRAKE_RULE;
 export const ADD_HELP = {
   tracksOnly:
     "Leaves the video exactly as it is and only redoes the audio and subtitles: keeps your languages, adds DD+ 5.1 where needed, renames tracks and sets the defaults. Takes minutes, not hours.",
+  rebuildDdPlus:
+    "Makes the DD+ track again from the lossless track in its language (TrueHD, DTS-HD MA, FLAC or PCM) and drops the old one, so files from older versions get the current DD+ encode. Kept as they are: DD+ with Dolby Atmos, DD+ with no lossless track to rebuild from, and commentary.",
   original:
     "What happens to the source once the new file passes its checks. Keep leaves both; Delete sends the source to the Recycle Bin; Replace puts the new file in its place under the same name. Network drives have no Recycle Bin, so deleting there is permanent.",
   lossless:

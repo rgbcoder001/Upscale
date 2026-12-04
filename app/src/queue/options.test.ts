@@ -12,6 +12,7 @@ describe("editing a job's options", () => {
       { Content: "anime-topaz", Frames: 720, Start: -1 },
       { Content: "live", TracksOnly: true, ReplaceSource: true, DefaultSubtitleLanguage: "eng" },
       { Content: "live", TracksOnly: true, DropLossless: true },
+      { Content: "anime-topaz", TracksOnly: true, RebuildDdPlus: true },
       // No field for these: they travel through Advanced
       { Content: "anime", Temporal: true, SvtParams: "film-grain=8", Noise: 2, Frames: 240 },
     ];
@@ -31,6 +32,9 @@ describe("editing a job's options", () => {
   it("tracks only leaves out the video settings", () => {
     const f = { ...formFromOptions({ Content: "anime-av1", Crf: 20, Vmaf: true }, "cg"), tracksOnly: true, testClip: true, filmGrain: false };
     expect(buildOptions(f)).toEqual({ Content: "anime-av1", TracksOnly: true });
+    // Rebuilding DD+ goes with Tracks only
+    expect(buildOptions({ ...f, rebuildDdPlus: true })).toEqual({ Content: "anime-av1", TracksOnly: true, RebuildDdPlus: true });
+    expect(buildOptions({ ...f, tracksOnly: false, rebuildDdPlus: true })).not.toHaveProperty("RebuildDdPlus");
   });
 
   it("leaves a ripped title's own settings to the engine", () => {

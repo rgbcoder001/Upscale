@@ -676,6 +676,18 @@ pub fn mkvmerge_args(
     for (id, name) in &d.sub_names {
         a.extend(os(["--track-name".to_string(), format!("{id}:{name}")]));
     }
+    // Cover art goes (Windows and players would show it instead of the video); fonts stay
+    if !tp.images_dropped.is_empty() {
+        let ids: Vec<String> = tp
+            .images_dropped
+            .iter()
+            .map(|(id, _)| id.to_string())
+            .collect();
+        a.extend(os([
+            "--attachments".to_string(),
+            format!("!{}", ids.join(",")),
+        ]));
+    }
     a.push("--no-video".into());
     a.push(source.into());
 
@@ -1114,6 +1126,8 @@ mod tests {
             video_id: 0,
             lossless_dropped: vec![],
             duplicates_dropped: vec![],
+            images_dropped: vec![],
+            dd_plus_replaced: vec![],
         };
         let new_tracks: Vec<NewTrack> = ["spa", "eng"]
             .iter()
@@ -1231,6 +1245,29 @@ mod tests {
             Some((tp, &new_tracks, &d)),
         );
         insta::assert_json_snapshot!("mkvmerge_anime", strings(&args));
+        assert!(!strings(&args).contains(&"--attachments".to_string()));
+        // Cover art is left out of the source's attachments; fonts come along
+        let mut covered = tp.clone();
+        covered.images_dropped = vec![(1, "cover.jpg".into()), (3, "cover_land.jpg".into())];
+        let (with_cover, _) = mkvmerge_args(
+            Path::new("p.mkv"),
+            Path::new("v.ivf"),
+            VideoFrom::Encoded,
+            &vc,
+            Path::new(SRC),
+            "t",
+            Some((&covered, &new_tracks, &d)),
+        );
+        let with_cover = strings(&with_cover);
+        let at = with_cover
+            .iter()
+            .position(|a| a == "--attachments")
+            .unwrap();
+        assert_eq!(with_cover[at + 1], "!1,3");
+        assert!(
+            at < with_cover.iter().position(|a| a == SRC).unwrap(),
+            "applies to the source"
+        );
         assert_eq!(
             notes,
             [

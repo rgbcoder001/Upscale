@@ -2,6 +2,34 @@
 
 Every Upscale release, newest first. Each section is the release's notes from `.github/release-notes/`, as shown on GitHub and in the app's update banner.
 
+## v0.11.0
+
+**Cover art is removed from finished files, and Tracks only can rebuild DD+.** Some MKVs carry cover pictures that Windows and players show instead of the video; those are now left out. A new Tracks only option makes the DD+ track again from the lossless track, so files made by an older version get the current DD+ encode without encoding the video again.
+
+**Windows: ready.** **macOS (Apple Silicon): ready.**
+
+#### Rebuild DD+ from the lossless track
+
+- **A new option under Tracks only** in the Add sheet. When a file already has a DD+ track and still has the lossless track it came from (TrueHD, Atmos too, DTS-HD MA, FLAC or PCM), a new DD+ 5.1 is made from the lossless track and the old DD+ track is dropped.
+- **Files from earlier versions catch up**: DD+ from 7.1 TrueHD uses the track's own 5.1 mix (0.10.4), and a DTS copy of a DTS-HD MA track no longer gets a second DD+ (0.10.7).
+- **DD+ with Dolby Atmos is never replaced.** A rebuilt DD+ is plain 5.1, so a language whose DD+ carries Atmos (as streaming releases often do) is left exactly as it is.
+- **Left as it is**: a language with no lossless track keeps its DD+ (for example after Drop lossless), DD+ made from plain DTS stays, and commentary isn't touched.
+- The plan and the log say what's replaced: `drop #3 E-AC-3 [eng] English - DD+ 5.1 (made again from the lossless track)`.
+
+#### Cover art is dropped
+
+- **Picture attachments are left out** of every file Upscale makes: JPEG, PNG, WebP, BMP and GIF, found by their type or, when that's missing, their file name. Windows Explorer, its details pane and players then show the video itself.
+- **Fonts are kept.** Anime releases attach the fonts their styled subtitles need, and those still come along.
+- The plan and the log list what's dropped: `Pictures: drop cover.jpg, cover_land.jpg (cover art)`.
+- Rips from MakeMKV don't contain cover art, so this matters for files that came from elsewhere. Running Tracks only on a finished file removes its pictures.
+
+#### Files
+
+- `Upscale_0.11.0_x64-setup.exe`: Windows installer (unsigned: SmartScreen may warn, More info → Run anyway).
+- `Upscale_0.11.0_aarch64.dmg`: macOS app (ad-hoc signed: right-click → Open the first time).
+- `upscale-cli.exe`, `upscale-cli-macos-arm64.tar.gz`: the command-line versions.
+- `latest.json`, `Upscale_0.11.0_aarch64.app.tar.gz`: used by the in-app updater.
+
 ## v0.10.7
 
 **One DD+ track when a Blu-ray has both DTS-HD MA and a DTS copy of it.** Many Blu-rays carry the same mix twice: lossless DTS-HD Master Audio, and a plain DTS version for older players. Upscale made a DD+ track from each, so the file had two identical DD+ tracks. The plain DTS copy is now dropped, and the one DD+ track is made from the lossless track.

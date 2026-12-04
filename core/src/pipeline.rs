@@ -1656,6 +1656,8 @@ impl RunEnv<'_> {
                     " (lossless; the DD+ track stands in for it)".to_string()
                 } else if tp.duplicates_dropped.contains(&t.id) {
                     " (lossy copy of the lossless track)".to_string()
+                } else if tp.dd_plus_replaced.contains(&t.id) {
+                    " (made again from the lossless track)".to_string()
                 } else {
                     String::new()
                 };
@@ -1677,6 +1679,9 @@ impl RunEnv<'_> {
                     t.track_name.as_deref().unwrap_or(""),
                     if keep { "keep" } else { "drop" }
                 ));
+            }
+            for (id, name) in &tp.images_dropped {
+                ep.info(&format!("  Attachment #{id} {name} -- drop (cover art)"));
             }
 
             // ── 5. EAC3 companion tracks ──

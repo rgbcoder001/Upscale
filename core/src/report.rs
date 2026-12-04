@@ -150,6 +150,8 @@ fn file_lines_into(b: &Batch, p: &FilePlan, lines: &mut Vec<String>) {
                 l.push_str(" (lossless, DD+ instead)");
             } else if tp.duplicates_dropped.contains(&t.id) {
                 l.push_str(" (lossy copy of the lossless track)");
+            } else if tp.dd_plus_replaced.contains(&t.id) {
+                l.push_str(" (made again from the lossless track)");
             }
             l
         })
@@ -159,6 +161,13 @@ fn file_lines_into(b: &Batch, p: &FilePlan, lines: &mut Vec<String>) {
         audio.push_str(&format!(" | drop {}", drop_a.join("; ")));
     }
     lines.push(audio);
+    if !tp.images_dropped.is_empty() {
+        let names: Vec<&str> = tp.images_dropped.iter().map(|(_, n)| n.as_str()).collect();
+        lines.push(format!(
+            "  Pictures:  drop {} (cover art)",
+            names.join(", ")
+        ));
+    }
     for (i, e) in tp.eac3.iter().enumerate() {
         lines.push(format!(
             "  EAC3:      #{} {} {}ch -> '{}' {}{}",

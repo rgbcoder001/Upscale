@@ -54,6 +54,7 @@ pub const FILE_KEYS: &[&str] = &[
     "Vmaf",
     "TracksOnly",
     "DropLossless",
+    "RebuildDdPlus",
 ];
 
 /// Keys only a job option can set (script parameters that a settings file can't).
@@ -156,6 +157,10 @@ pub struct Settings {
     pub tracks_only: bool,
     /// Drop the DTS, FLAC and PCM audio once a DD+ track stands in for it (TrueHD stays).
     pub drop_lossless: bool,
+    /// A DD+ track already in the file (one an older version made) is made again from the
+    /// lossless track in its language, when there is one, and the old one is dropped. DD+
+    /// with Atmos is never replaced.
+    pub rebuild_dd_plus: bool,
     /// DeleteSource, and the finished file takes the source's place (its folder, `<stem>.mkv`).
     pub replace_source: bool,
     /// Where the finished file goes instead of the output folder (a ripped title's library
@@ -205,6 +210,7 @@ impl Default for Settings {
             vmaf: false,
             tracks_only: false,
             drop_lossless: false,
+            rebuild_dd_plus: false,
             replace_source: false,
             output_dir: None,
             source_is_rip: false,
@@ -340,6 +346,7 @@ impl Settings {
             "Vmaf" => self.vmaf = as_bool(v)?,
             "TracksOnly" => self.tracks_only = as_bool(v)?,
             "DropLossless" => self.drop_lossless = as_bool(v)?,
+            "RebuildDdPlus" => self.rebuild_dd_plus = as_bool(v)?,
             "ReplaceSource" => self.replace_source = as_bool(v)?,
             "SourceIsRip" => self.source_is_rip = as_bool(v)?,
             "OutputDir" => {

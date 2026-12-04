@@ -154,14 +154,16 @@ describe("App", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Live action" }));
     fireEvent.click(screen.getByRole("button", { name: /Options/ }));
     expect(screen.getByRole("textbox", { name: /^CRF/ })).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: /Rebuild DD\+/ })).toBeNull();
     fireEvent.click(screen.getByRole("checkbox", { name: /Tracks only, no video encode/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Rebuild DD\+ from the lossless track/ }));
     expect(screen.queryByRole("textbox", { name: /^CRF/ })).toBeNull();
     expect(screen.queryByRole("checkbox", { name: /Test clip/ })).toBeNull();
     // The default-track fields still apply
     expect(screen.getByRole("textbox", { name: /^Default audio/ })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
     await act(async () => {});
-    expect(add.mock.calls[0][1]).toMatchObject({ Content: "live", TracksOnly: true });
+    expect(add.mock.calls[0][1]).toMatchObject({ Content: "live", TracksOnly: true, RebuildDdPlus: true });
     add.mockRestore();
   });
 

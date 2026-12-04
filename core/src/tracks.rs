@@ -86,6 +86,15 @@ pub struct TrackPlan {
     /// same mix (a Blu-ray's DTS-HD MA plus a separate plain DTS copy of it).
     #[serde(default)]
     pub duplicates_dropped: Vec<i64>,
+    /// The source's picture attachments (cover art) as (attachment id, file name), left out of
+    /// the output so Windows and players show the video's own frame. Fonts, which styled
+    /// subtitles need, stay.
+    #[serde(default)]
+    pub images_dropped: Vec<(i64, String)>,
+    /// DD+ tracks already in the file, dropped because a new one is made from the lossless
+    /// track in their language (RebuildDdPlus).
+    #[serde(default)]
+    pub dd_plus_replaced: Vec<i64>,
 }
 
 impl TrackPlan {
@@ -149,6 +158,35 @@ pub fn plan_tracks(
     audio_streams: &[AudioStream],
     keep_languages: &[String],
 ) -> TrackPlan {
+    plan_tracks_with(tracks, audio_streams, keep_languages, false)
+}
+
+/// ffprobe's lossless audio: TrueHD, DTS-HD MA, FLAC, PCM.
+fn is_lossless_stream(s: &AudioStream) -> bool {
+    let codec = s.codec_name.to_lowercase();
+    codec == "truehd"
+        || codec == "flac"
+        || codec.starts_with("pcm")
+        || (codec == "dts" && s.profile.as_deref().is_some_and(|p| p.contains("HD MA")))
+}
+
+/// DD+ with Dolby Atmos (JOC): ffprobe's profile `Dolby Digital Plus + Dolby Atmos`. A
+/// rebuilt DD+ would be plain 5.1, so these are never replaced.
+fn is_dd_plus_atmos(s: &AudioStream) -> bool {
+    s.codec_name.eq_ignore_ascii_case("eac3")
+        && (s.profile.as_deref().is_some_and(|p| p.contains("Atmos"))
+            || s.title.as_deref().is_some_and(|t| t.contains("Atmos")))
+}
+
+/// [`plan_tracks`]; `rebuild_dd_plus` makes the DD+ track again from the lossless track of a
+/// language that already has one (RebuildDdPlus), so a file made by an older version gets the
+/// current DD+ encode, and drops the old DD+.
+pub fn plan_tracks_with(
+    tracks: &[MkvTrack],
+    audio_streams: &[AudioStream],
+    keep_languages: &[String],
+    rebuild_dd_plus: bool,
+) -> TrackPlan {
     let to_track = |t: &MkvTrack| {
         let iso = iso_lang(t.language.as_deref(), t.language_ietf.as_deref());
         let new_name = (t.kind == "audio").then(|| {
@@ -202,7 +240,7 @@ pub fn plan_tracks(
         .collect();
     keep_audio.retain(|id| !duplicates_dropped.contains(id));
 
-    let eac3 = audio_streams
+    let eac3: Vec<Eac3> = audio_streams
         .iter()
         .filter_map(|s| {
             let codec = s.codec_name.to_lowercase();
@@ -220,7 +258,17 @@ pub fn plan_tracks(
                     && iso_lang(o.language.as_deref(), None) == lang
                     && !o.title.as_deref().is_some_and(|t| COMMENTARY.is_match(t))
             });
-            if has_dd_plus {
+            // RebuildDdPlus: a language with a lossless track gets its DD+ made again, unless
+            // its DD+ carries Atmos (a rebuilt one would be plain 5.1)
+            let in_lang = |o: &AudioStream| iso_lang(o.language.as_deref(), None) == lang;
+            let rebuild = rebuild_dd_plus
+                && audio_streams.iter().any(|o| {
+                    is_lossless_stream(o) && in_lang(o) && !duplicates_dropped.contains(&o.index)
+                })
+                && !audio_streams
+                    .iter()
+                    .any(|o| is_dd_plus_atmos(o) && in_lang(o));
+            if has_dd_plus && !rebuild {
                 return None;
             }
             // FFmpeg's EAC3 encoder tops out at 5.1
@@ -241,6 +289,20 @@ pub fn plan_tracks(
         })
         .collect();
 
+    // The DD+ tracks the rebuilt ones replace (commentary aside)
+    let dd_plus_replaced: Vec<i64> = audio
+        .iter()
+        .filter(|t| {
+            rebuild_dd_plus
+                && keep_audio.contains(&t.id)
+                && is_dd_plus(&t.codec)
+                && !COMMENTARY.is_match(t.name())
+                && eac3.iter().any(|e: &Eac3| e.lang_code == t.iso)
+        })
+        .map(|t| t.id)
+        .collect();
+    keep_audio.retain(|id| !dd_plus_replaced.contains(id));
+
     TrackPlan {
         audio_tracks: audio,
         sub_tracks: subs,
@@ -254,7 +316,24 @@ pub fn plan_tracks(
             .map_or(0, |t| t.id),
         lossless_dropped: Vec::new(),
         duplicates_dropped,
+        images_dropped: tracks
+            .iter()
+            .filter_map(|t| {
+                let name = t.track_name.clone().unwrap_or_default();
+                (t.kind == "attachment" && is_image(&t.codec, &name)).then_some((t.id, name))
+            })
+            .collect(),
+        dd_plus_replaced,
     }
+}
+
+/// A picture attachment (cover art), by MIME type or, when that's missing, file extension.
+fn is_image(content_type: &str, file_name: &str) -> bool {
+    let name = file_name.to_ascii_lowercase();
+    content_type.to_ascii_lowercase().starts_with("image/")
+        || [".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"]
+            .iter()
+            .any(|e| name.ends_with(e))
 }
 
 /// mkvmerge's names for lossless audio: `DTS-HD Master Audio`, TrueHD (Atmos too), FLAC, PCM.
@@ -891,6 +970,31 @@ mod tests {
     }
 
     #[test]
+    fn cover_art_is_dropped_and_fonts_stay() {
+        let json = r#"{"tracks": [
+            {"id": 0, "type": "video", "codec": "AVC/H.264/MPEG-4p10", "properties": {}},
+            {"id": 1, "type": "audio", "codec": "AC-3", "properties": {"language": "eng", "audio_channels": 6}}
+          ],
+          "attachments": [
+            {"id": 1, "file_name": "small_cover.jpg", "content_type": "image/jpeg", "size": 5037},
+            {"id": 2, "file_name": "Nunito-Bold.ttf", "content_type": "font/ttf", "size": 132148},
+            {"id": 3, "file_name": "cover_land.PNG", "content_type": "", "size": 24552}
+          ]}"#;
+        let tracks = parse_mkvmerge(json).unwrap();
+        assert_eq!(tracks.len(), 5);
+        let p = plan_tracks(&tracks, &[], &langs(&["eng"]));
+        assert_eq!(
+            p.images_dropped,
+            [
+                (1, "small_cover.jpg".to_string()),
+                (3, "cover_land.PNG".to_string())
+            ]
+        );
+        assert_eq!(p.keep_audio, [1], "attachment ids aren't track ids");
+        assert!(p.sub_tracks.is_empty() && p.audio_tracks.len() == 1);
+    }
+
+    #[test]
     fn a_dts_track_that_is_not_a_copy_stays() {
         let keep = |tracks: &[MkvTrack]| plan_tracks(tracks, &[], &langs(&["all"]));
         // Other language
@@ -994,6 +1098,128 @@ mod tests {
         assert_eq!(p.keep_audio, [2, 3]);
         let d = default_tracks(&p, &[], AUTO, AUTO);
         assert_eq!(d.audio_id, Some(2));
+    }
+
+    #[test]
+    fn rebuild_dd_plus_makes_it_again_from_the_lossless_track() {
+        // A file an older version made: DTS-HD MA, a DTS copy, two DD+ (one from each) and a
+        // DD+ commentary
+        let tracks = [
+            mkv(0, "video", "AV1", "und", 0, None, false),
+            mkv(1, "audio", "DTS-HD Master Audio", "eng", 6, None, false),
+            mkv(2, "audio", "DTS", "eng", 6, None, false),
+            mkv(
+                3,
+                "audio",
+                "E-AC-3",
+                "eng",
+                6,
+                Some("English - DD+ 5.1"),
+                false,
+            ),
+            mkv(
+                4,
+                "audio",
+                "E-AC-3",
+                "eng",
+                6,
+                Some("English - DD+ 5.1"),
+                false,
+            ),
+            mkv(5, "audio", "E-AC-3", "eng", 2, Some("Commentary"), false),
+        ];
+        let streams = [
+            stream(1, "dts", Some("DTS-HD MA"), 6, "eng", None),
+            stream(2, "dts", Some("DTS"), 6, "eng", None),
+            stream(3, "eac3", None, 6, "eng", Some("English - DD+ 5.1")),
+            stream(4, "eac3", None, 6, "eng", Some("English - DD+ 5.1")),
+            stream(5, "eac3", None, 2, "eng", Some("Commentary")),
+        ];
+        let p = plan_tracks_with(&tracks, &streams, &langs(&["eng"]), true);
+        let made: Vec<i64> = p.eac3.iter().map(|e| e.stream_index).collect();
+        assert_eq!(made, [1], "one new DD+, from the DTS-HD MA");
+        assert_eq!(p.dd_plus_replaced, [3, 4]);
+        assert_eq!(p.duplicates_dropped, [2]);
+        assert_eq!(
+            p.keep_audio,
+            [1, 5],
+            "the lossless track and the commentary stay"
+        );
+        let d = default_tracks(&p, &["eng"], AUTO, AUTO);
+        assert_eq!(
+            (d.eac3, d.audio_id),
+            (Some(0), None),
+            "the new DD+ is default"
+        );
+
+        // Off: nothing changes
+        let p = plan_tracks(&tracks, &streams, &langs(&["eng"]));
+        assert!(p.eac3.is_empty() && p.dd_plus_replaced.is_empty());
+
+        // No lossless track left (Drop lossless was on): the DD+ there is the best, and stays
+        let p = plan_tracks_with(
+            &[tracks[0].clone(), tracks[3].clone()],
+            &[streams[2].clone()],
+            &langs(&["eng"]),
+            true,
+        );
+        assert!(p.eac3.is_empty() && p.keep_audio == [3]);
+
+        // Only plain DTS: not lossless, so its DD+ isn't redone
+        let p = plan_tracks_with(
+            &[tracks[2].clone(), tracks[3].clone()],
+            &[streams[1].clone(), streams[2].clone()],
+            &langs(&["eng"]),
+            true,
+        );
+        assert!(p.eac3.is_empty() && p.keep_audio == [2, 3]);
+
+        // Each language on its own: Japanese TrueHD rebuilds, English AAC-only DD+ stays
+        let t = [
+            mkv(1, "audio", "TrueHD", "jpn", 6, None, false),
+            mkv(2, "audio", "E-AC-3", "jpn", 6, None, false),
+            mkv(3, "audio", "E-AC-3", "eng", 6, None, false),
+        ];
+        let st = [
+            stream(1, "truehd", None, 6, "jpn", None),
+            stream(2, "eac3", None, 6, "jpn", None),
+            stream(3, "eac3", None, 6, "eng", None),
+        ];
+        let p = plan_tracks_with(&t, &st, &langs(&["jpn", "eng"]), true);
+        assert_eq!((p.eac3.len(), p.dd_plus_replaced.as_slice()), (1, &[2][..]));
+        assert_eq!(p.keep_audio, [1, 3]);
+
+        // DD+ with Atmos is never replaced: the rebuilt one would be plain 5.1
+        let t = [
+            mkv(1, "audio", "TrueHD", "eng", 8, None, false),
+            mkv(
+                2,
+                "audio",
+                "E-AC-3",
+                "eng",
+                6,
+                Some("English - DD+ 5.1"),
+                false,
+            ),
+        ];
+        let mut st = [
+            stream(1, "truehd", None, 8, "eng", None),
+            stream(
+                2,
+                "eac3",
+                Some("Dolby Digital Plus + Dolby Atmos"),
+                6,
+                "eng",
+                None,
+            ),
+        ];
+        let p = plan_tracks_with(&t, &st, &langs(&["eng"]), true);
+        assert!(p.eac3.is_empty() && p.dd_plus_replaced.is_empty());
+        assert_eq!(p.keep_audio, [1, 2]);
+        // Plain DD+ beside it in the same language: left as well, one language at a time
+        st[1].profile = None;
+        let p = plan_tracks_with(&t, &st, &langs(&["eng"]), true);
+        assert_eq!(p.dd_plus_replaced, [2], "without Atmos it's rebuilt");
     }
 
     #[test]
