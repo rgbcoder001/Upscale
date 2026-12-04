@@ -2,7 +2,7 @@
 
 Every Upscale release, newest first. Each section is the release's notes from `.github/release-notes/`, as shown on GitHub and in the app's update banner.
 
-## v0.10.8
+## v0.11.0
 
 **Cover art is removed from finished files, and Tracks only can rebuild DD+.** Some MKVs carry cover pictures that Windows and players show instead of the video; those are now left out. A new Tracks only option makes the DD+ track again from the lossless track, so files made by an older version get the current DD+ encode without encoding the video again.
 
@@ -25,10 +25,10 @@ Every Upscale release, newest first. Each section is the release's notes from `.
 
 #### Files
 
-- `Upscale_0.10.8_x64-setup.exe`: Windows installer (unsigned: SmartScreen may warn, More info → Run anyway).
-- `Upscale_0.10.8_aarch64.dmg`: macOS app (ad-hoc signed: right-click → Open the first time).
+- `Upscale_0.11.0_x64-setup.exe`: Windows installer (unsigned: SmartScreen may warn, More info → Run anyway).
+- `Upscale_0.11.0_aarch64.dmg`: macOS app (ad-hoc signed: right-click → Open the first time).
 - `upscale-cli.exe`, `upscale-cli-macos-arm64.tar.gz`: the command-line versions.
-- `latest.json`, `Upscale_0.10.8_aarch64.app.tar.gz`: used by the in-app updater.
+- `latest.json`, `Upscale_0.11.0_aarch64.app.tar.gz`: used by the in-app updater.
 
 ## v0.10.7
 
