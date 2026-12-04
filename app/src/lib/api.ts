@@ -78,6 +78,16 @@ export interface Job {
   plannedOutput?: string | null;
   /** The finished file's VMAF against its source, when it was measured (encode-only jobs). */
   vmaf?: number | null;
+  /** The show and season from the name (`Show S01E02`); the queue keeps a season together. */
+  series?: Episode | null;
+}
+
+export interface Episode {
+  /** The same for every episode of one season of one show. */
+  key: string;
+  show: string;
+  season: number;
+  episode: number;
 }
 
 export interface QueueSnapshot {

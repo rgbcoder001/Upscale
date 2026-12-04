@@ -316,6 +316,9 @@ pub struct Job {
     /// The finished file's VMAF, when it was measured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vmaf: Option<f64>,
+    /// The show and season from the name (`Show S01E02`): the queue keeps a season together.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub series: Option<crate::episodes::Episode>,
 }
 
 /// The job that already has `jobs[i]`'s output file: one that will write it or is writing it,
@@ -645,6 +648,17 @@ impl Engine {
                 log.warn(note);
             }
         }
+        // A queue from before seasons were grouped is grouped once; after that only added
+        // episodes join their season, so moves by hand stay as they are
+        let grouped_marker = data_dir.join("queue-grouped");
+        for j in &mut jobs {
+            j.series = crate::episodes::episode(&j.name);
+        }
+        if !grouped_marker.exists() {
+            let keys = season_keys(jobs.iter().map(|j| j.name.as_str()));
+            arrange_seasons(&mut jobs, &keys);
+            let _ = std::fs::write(&grouped_marker, b"");
+        }
         for j in &mut jobs {
             j.stage = None;
             j.progress = None;
@@ -835,6 +849,7 @@ impl Engine {
                         output_bytes: None,
                         planned_output: None,
                         vmaf: None,
+                        series: crate::episodes::episode(&f.name),
                     });
                     planned.push(f);
                     added += 1;
@@ -844,6 +859,13 @@ impl Engine {
                 }
             }
             let _ = write_json(&self.0.data_dir.join("settings.json"), &st.settings);
+            let added_keys = season_keys(
+                to_plan
+                    .iter()
+                    .flat_map(|(_, _, f)| f)
+                    .map(|f| f.name.as_str()),
+            );
+            arrange_seasons(&mut st.jobs, &added_keys);
         }
         self.changed();
         for (group, input, files) in to_plan {
@@ -1657,9 +1679,22 @@ impl Engine {
                     // Where it ends up in the library (the raw rip with Rip only, else the encode)
                     planned_output: Some(t.target.clone()),
                     vmaf: None,
+                    series: None,
                 });
                 ids.push(id);
             }
+            // The titles join the rest of their season, in episode order
+            for j in st.jobs.iter_mut().filter(|j| ids.contains(&j.id)) {
+                j.series = crate::episodes::episode(&j.name);
+            }
+            let added: Vec<&str> = st
+                .jobs
+                .iter()
+                .filter(|j| ids.contains(&j.id))
+                .map(|j| j.name.as_str())
+                .collect();
+            let keys = season_keys(added.into_iter());
+            arrange_seasons(&mut st.jobs, &keys);
         }
         self.changed();
         let engine = self.clone();
@@ -2501,6 +2536,35 @@ impl Engine {
     }
 }
 
+/// The season keys of `names` that have one, each once.
+fn season_keys<'a>(names: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut keys: Vec<String> = Vec::new();
+    for e in names.filter_map(crate::episodes::episode) {
+        if !keys.contains(&e.key) {
+            keys.push(e.key);
+        }
+    }
+    keys
+}
+
+/// Each season in `keys` together and in episode order, where its first episode is
+/// ([`crate::episodes::arrange`]).
+fn arrange_seasons(jobs: &mut Vec<Job>, keys: &[String]) {
+    if keys.is_empty() {
+        return;
+    }
+    let items: Vec<(Option<String>, u32)> = jobs
+        .iter()
+        .map(|j| match &j.series {
+            Some(e) => (Some(e.key.clone()), e.episode),
+            None => (None, 0),
+        })
+        .collect();
+    let order = crate::episodes::arrange(&items, keys);
+    let mut old: Vec<Option<Job>> = std::mem::take(jobs).into_iter().map(Some).collect();
+    *jobs = order.into_iter().filter_map(|i| old[i].take()).collect();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2678,7 +2742,31 @@ mod tests {
             output_bytes: None,
             planned_output: None,
             vmaf: None,
+            series: None,
         }
+    }
+
+    #[test]
+    fn a_season_is_kept_together_in_episode_order() {
+        let named = |id: &str, name: &str, state: JobState| {
+            let mut j = job(id, state);
+            j.name = name.into();
+            j.series = crate::episodes::episode(name);
+            j
+        };
+        let mut jobs = vec![
+            named("a", "Show S01E02.mkv", JobState::Running),
+            named("f", "A Film (2020).mkv", JobState::Queued),
+            named("b", "Show S01E01.mkv", JobState::Queued),
+            named("c", "Other S02E01.mkv", JobState::Queued),
+            named("d", "Show S02E01.mkv", JobState::Queued),
+            named("e", "Show S01E03.mkv", JobState::Done),
+        ];
+        arrange_seasons(&mut jobs, &season_keys(["Show S01E09.mkv"].into_iter()));
+        let ids: Vec<&str> = jobs.iter().map(|j| j.id.as_str()).collect();
+        // Season 1 gathers where it starts; season 2 and the other show stay put
+        assert_eq!(ids, ["b", "a", "e", "f", "c", "d"]);
+        assert_eq!(season_keys(jobs.iter().map(|j| j.name.as_str())).len(), 3);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type Job } from "../lib/api";
 import {
   bytes,
@@ -19,6 +19,7 @@ import {
   statusLabel,
 } from "../lib/format";
 import { DetailPanel } from "./DetailPanel";
+import { blocks, episodeName, foldedGroupOf, type Group, groupPlaceIndex, groupSummary, snapToBlocks, visibleIds } from "./groups";
 import { moveJobs, moveJobsTo, targetsFor } from "./moves";
 import { changesOrder, dropIndexMany, insertionAt, type Place, placeIndex } from "./reorder";
 import { useQueue } from "./store";
@@ -363,6 +364,8 @@ interface RowDrag {
   /** The dragged jobs: the selection when the handle's row is part of one, in queue order. */
   ids: string[];
   over: number;
+  /** A whole season (its key): it lands next to other groups, never inside one. */
+  group?: string | null;
 }
 
 // Memoised: a progress event replaces only the running job's object, so the other rows
@@ -372,6 +375,7 @@ const JobRow = memo(function JobRow({
   index,
   count,
   drag,
+  nested,
   onDragStart,
   onMenu,
 }: {
@@ -379,6 +383,8 @@ const JobRow = memo(function JobRow({
   index: number;
   count: number;
   drag: RowDrag | null;
+  /** An episode under its season's header (indented). */
+  nested?: boolean;
   onDragStart: (e: React.PointerEvent, index: number) => void;
   onMenu: (e: React.MouseEvent, id: string) => void;
 }) {
@@ -392,9 +398,10 @@ const JobRow = memo(function JobRow({
   return (
     <li
       data-queue-index={index}
+      data-job-id={job.id}
       // Off-screen rows are neither laid out nor drawn (content-visibility), so a long queue
       // costs little to scroll and update
-      className={`cursor-pointer [contain-intrinsic-size:auto_3.5rem] [content-visibility:auto] border-b border-neutral-200 px-4 py-2 text-sm dark:border-neutral-800 ${
+      className={`cursor-pointer [contain-intrinsic-size:auto_3.5rem] [content-visibility:auto] border-b border-neutral-200 py-2 pr-4 text-sm dark:border-neutral-800 ${nested ? "pl-10" : "pl-4"} ${
         selected ? "bg-blue-50 dark:bg-blue-950/40" : "hover:bg-neutral-100 dark:hover:bg-neutral-800/60"
       } ${drag?.ids.includes(job.id) ? "opacity-50" : ""} ${drag && drag.over === index ? "border-t-2 border-t-blue-600" : ""} ${
         drag && drag.over === count && index === count - 1 ? "border-b-2 border-b-blue-600" : ""
@@ -417,7 +424,7 @@ const JobRow = memo(function JobRow({
           ⠿
         </span>
         <span className="min-w-0 flex-1 truncate font-medium" title={job.file}>
-          {job.name}
+          {nested ? episodeName(job.name) : job.name}
         </span>
         {job.profile && (
           <span className="rounded bg-neutral-200 px-1.5 py-0.5 text-xs uppercase dark:bg-neutral-700">{job.profile}</span>
@@ -503,10 +510,151 @@ const JobRow = memo(function JobRow({
   );
 });
 
-/** Scrolls the row for job `id` into view, if it's in the list. */
+/**
+ * A season's header: folds its episodes away, shows how far the season is, and moves or drags
+ * the whole season. Right-click selects its episodes and opens the row menu for them.
+ */
+function GroupHeader({
+  group,
+  count,
+  folded,
+  drag,
+  onMove,
+  onDragStart,
+  onMenu,
+}: {
+  group: Group;
+  count: number;
+  folded: boolean;
+  drag: RowDrag | null;
+  onMove: (key: string, place: Place) => void;
+  onDragStart: (e: React.PointerEvent, group: Group) => void;
+  onMenu: (e: React.MouseEvent, group: Group) => void;
+}) {
+  const running = group.jobs.find((j) => j.state === "running" || j.state === "ripping");
+  const f = running ? (running.state === "ripping" ? ripFraction(running) : fraction(running)) : null;
+  const ep = running?.series ? `E${String(running.series.episode).padStart(2, "0")}` : running?.name;
+  const toggle = () => useQueue.getState().setFolded(group.key, !folded);
+  const dragged = drag?.ids.includes(group.jobs[0].id);
+  return (
+    <li
+      data-queue-index={group.start}
+      data-queue-end={folded ? group.end + 1 : group.start}
+      data-group-key={group.key}
+      className={`flex cursor-pointer items-center gap-3 border-b border-neutral-200 bg-neutral-50 px-4 py-1.5 text-sm dark:border-neutral-800 dark:bg-neutral-900 ${
+        dragged ? "opacity-50" : "hover:bg-neutral-100 dark:hover:bg-neutral-800/60"
+      } ${drag && drag.over === group.start ? "border-t-2 border-t-blue-600" : ""} ${
+        drag && folded && drag.over === count && group.end === count - 1 ? "border-b-2 border-b-blue-600" : ""
+      }`}
+      onClick={toggle}
+      onContextMenu={(e) => onMenu(e, group)}
+    >
+      <span
+        role="button"
+        tabIndex={-1}
+        aria-label={`Drag to reorder ${group.label}`}
+        title="Drag to move the whole season"
+        className="cursor-grab touch-none select-none px-0.5 text-neutral-400 active:cursor-grabbing"
+        onPointerDown={(e) => onDragStart(e, group)}
+        onClick={(e) => e.stopPropagation()}
+      >
+        ⠿
+      </span>
+      <button
+        type="button"
+        className="w-4 text-neutral-500"
+        aria-expanded={!folded}
+        aria-label={`${folded ? "Show" : "Hide"} the episodes of ${group.label}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          toggle();
+        }}
+      >
+        {folded ? "▸" : "▾"}
+      </button>
+      <span className="min-w-0 flex-1 truncate font-semibold" title={group.label}>
+        {group.label}
+        <span className="ml-2 font-normal text-neutral-500">{group.jobs.length} episodes</span>
+      </span>
+      {running && (
+        <span className="flex w-48 shrink-0 items-center gap-2 text-xs tabular-nums text-blue-700 dark:text-blue-300">
+          <span className="shrink-0">{ep}</span>
+          <span className="h-1.5 flex-1 overflow-hidden rounded bg-neutral-200 dark:bg-neutral-700">
+            <span className="block h-full bg-blue-600" style={{ width: `${(f ?? 0) * 100}%` }} />
+          </span>
+          <span className="w-9 shrink-0 text-right">{f != null ? `${Math.floor(f * 100)}%` : ""}</span>
+        </span>
+      )}
+      <span className="w-40 shrink-0 truncate text-right text-xs tabular-nums text-neutral-500">{groupSummary(group.jobs)}</span>
+      <span className="flex gap-0.5" onClick={(e) => e.stopPropagation()}>
+        {places.map((place) => (
+          <button
+            key={place}
+            type="button"
+            className="px-1 disabled:opacity-30"
+            aria-label={`${placeLabels[place].label}: ${group.label}`}
+            title={`${placeLabels[place].label} (the whole season)`}
+            disabled={(place === "top" || place === "up") ? group.start === 0 : group.end === count - 1}
+            onClick={() => onMove(group.key, place)}
+          >
+            {place === "up" ? "↑" : place === "down" ? "↓" : <PlaceIcon place={place} />}
+          </button>
+        ))}
+        <span className="w-5" />
+      </span>
+    </li>
+  );
+}
+
+/** A season: its header, then its episodes unless it's folded. */
+function GroupRows({
+  group,
+  count,
+  folded,
+  drag,
+  onMove,
+  onGroupDrag,
+  onGroupMenu,
+  onDragStart,
+  onMenu,
+}: {
+  group: Group;
+  count: number;
+  folded: boolean;
+  drag: RowDrag | null;
+  onMove: (key: string, place: Place) => void;
+  onGroupDrag: (e: React.PointerEvent, group: Group) => void;
+  onGroupMenu: (e: React.MouseEvent, group: Group) => void;
+  onDragStart: (e: React.PointerEvent, index: number) => void;
+  onMenu: (e: React.MouseEvent, id: string) => void;
+}) {
+  return (
+    <>
+      <GroupHeader group={group} count={count} folded={folded} drag={drag} onMove={onMove} onDragStart={onGroupDrag} onMenu={onGroupMenu} />
+      {!folded &&
+        group.jobs.map((j, i) => (
+          <JobRow key={j.id} job={j} index={group.start + i} count={count} drag={drag} nested onDragStart={onDragStart} onMenu={onMenu} />
+        ))}
+    </>
+  );
+}
+
+/** Scrolls the row for job `id` (or `group:<key>`, a season's header) into view; a folded season opens for a job in it. */
 function revealRow(id: string) {
-  const i = useQueue.getState().snapshot.jobs.findIndex((j) => j.id === id);
-  if (i >= 0) document.querySelector(`[data-queue-index="${i}"]`)?.scrollIntoView({ block: "nearest" });
+  if (id.startsWith("group:")) {
+    document.querySelector(`li[data-group-key="${CSS.escape(id.slice(6))}"]`)?.scrollIntoView({ block: "nearest" });
+    return;
+  }
+  const s = useQueue.getState();
+  const i = s.snapshot.jobs.findIndex((j) => j.id === id);
+  if (i < 0) return;
+  const folded = foldedGroupOf(blocks(s.snapshot.jobs), s.folded, id);
+  if (folded) {
+    s.setFolded(folded, false);
+    requestAnimationFrame(() => document.querySelector(`li[data-job-id="${id}"]`)?.scrollIntoView({ block: "nearest" }));
+    return;
+  }
+  document.querySelector(`li[data-job-id="${id}"]`)?.scrollIntoView({ block: "nearest" });
 }
 
 /** Whether a key press belongs to a text field or an open sheet rather than the queue. */
@@ -526,8 +674,9 @@ function useQueueKeys() {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || keysElsewhere(e)) return;
       const s = useQueue.getState();
-      const order = s.snapshot.jobs.map((j) => j.id);
-      if (order.length === 0) return;
+      if (s.snapshot.jobs.length === 0) return;
+      // Arrow keys step through the rows that show; a folded season is skipped
+      const order = visibleIds(blocks(s.snapshot.jobs), s.folded);
       const moves: Record<string, Place> = { ArrowUp: "up", ArrowDown: "down", Home: "top", End: "bottom" };
       if (e.altKey && !e.ctrlKey && !e.metaKey && moves[e.key]) {
         e.preventDefault();
@@ -546,6 +695,7 @@ function useQueueKeys() {
         s.select(null);
         return;
       }
+      if (order.length === 0) return;
       const at = s.selectedId ? order.indexOf(s.selectedId) : -1;
       const next =
         e.key === "ArrowDown"
@@ -576,6 +726,8 @@ export function QueueView() {
   const jobs = useQueue((s) => s.snapshot.jobs);
   const selected = useQueue((s) => s.snapshot.jobs.find((j) => j.id === s.selectedId) ?? null);
   const reveal = useQueue((s) => s.reveal);
+  const folded = useQueue((s) => s.folded);
+  const all = useMemo(() => blocks(jobs), [jobs]);
   const [dragging, setDragging] = useState(false);
   const [rowDrag, setRowDrag] = useState<RowDrag | null>(null);
   const [menu, setMenu] = useState<MenuAt | null>(null);
@@ -585,24 +737,23 @@ export function QueueView() {
   useQueueKeys();
 
   // Stable, so the memoised rows keep their props: the jobs are looked up when the drag starts
-  const startRowDrag = useCallback((e: React.PointerEvent, index: number) => {
+  const startDrag = useCallback((e: React.PointerEvent, ids: string[], text: string, from: number, group: string | null) => {
     if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
-    const { jobs } = useQueue.getState().snapshot;
-    const ids = targetsFor(jobs[index].id);
-    const d: RowDrag = { ids, over: index };
+    const d: RowDrag = { ids, over: from, group };
     drag.current = d;
     setRowDrag(d);
     let pointer = { x: e.clientX, y: e.clientY };
     const label = badge.current;
     if (label) {
-      label.textContent = ids.length > 1 ? `${ids.length} jobs` : jobs[index].name;
+      label.textContent = text;
       label.style.transform = `translate(${pointer.x + 14}px, ${pointer.y + 10}px)`;
       label.hidden = false;
     }
     const track = () => {
-      const over = insertionAt(pointer.x, pointer.y);
+      let over = insertionAt(pointer.x, pointer.y);
+      if (over !== null && drag.current?.group) over = snapToBlocks(blocks(useQueue.getState().snapshot.jobs), over);
       if (over !== null && drag.current && over !== drag.current.over) {
         drag.current = { ...drag.current, over };
         setRowDrag(drag.current);
@@ -648,12 +799,40 @@ export function QueueView() {
       if (d) {
         const order = useQueue.getState().snapshot.jobs.map((j) => j.id);
         const to = dropIndexMany(order, d.ids, d.over);
-        if (changesOrder(order, d.ids, to)) moveJobsTo(d.ids, to);
+        if (changesOrder(order, d.ids, to)) moveJobsTo(d.ids, to, d.group ? `group:${d.group}` : d.ids[0]);
       }
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", up);
+  }, []);
+
+  const startRowDrag = useCallback(
+    (e: React.PointerEvent, index: number) => {
+      const { jobs } = useQueue.getState().snapshot;
+      const ids = targetsFor(jobs[index].id);
+      startDrag(e, ids, ids.length > 1 ? `${ids.length} jobs` : jobs[index].name, index, null);
+    },
+    [startDrag],
+  );
+  const startGroupDrag = useCallback(
+    (e: React.PointerEvent, group: Group) =>
+      startDrag(e, group.jobs.map((j) => j.id), `${group.label} (${group.jobs.length})`, group.start, group.key),
+    [startDrag],
+  );
+  const moveGroup = useCallback((key: string, place: Place) => {
+    const { jobs } = useQueue.getState().snapshot;
+    const all = blocks(jobs);
+    const group = all.find((b): b is Group => b.kind === "group" && b.key === key);
+    const index = groupPlaceIndex(all, key, place, jobs.length);
+    if (group && index !== null) moveJobsTo(group.jobs.map((j) => j.id), index, `group:${key}`);
+  }, []);
+  // A right-click on a header selects the season's episodes; the menu acts on all of them
+  const openGroupMenu = useCallback((e: React.MouseEvent, group: Group) => {
+    e.preventDefault();
+    const ids = group.jobs.map((j) => j.id);
+    useQueue.getState().selectMany(ids);
+    setMenu({ id: ids[0], x: e.clientX, y: e.clientY });
   }, []);
 
   // A right-click on a row outside the selection selects that row first, like a file list
@@ -698,9 +877,24 @@ export function QueueView() {
             </div>
           ) : (
             <ul className={rowDrag ? "select-none" : undefined}>
-              {jobs.map((j, i) => (
-                <JobRow key={j.id} job={j} index={i} count={jobs.length} drag={rowDrag} onDragStart={startRowDrag} onMenu={openMenu} />
-              ))}
+              {all.map((b) =>
+                b.kind === "job" ? (
+                  <JobRow key={b.job.id} job={b.job} index={b.index} count={jobs.length} drag={rowDrag} onDragStart={startRowDrag} onMenu={openMenu} />
+                ) : (
+                  <GroupRows
+                    key={b.key}
+                    group={b}
+                    count={jobs.length}
+                    folded={folded.includes(b.key)}
+                    drag={rowDrag}
+                    onMove={moveGroup}
+                    onGroupDrag={startGroupDrag}
+                    onGroupMenu={openGroupMenu}
+                    onDragStart={startRowDrag}
+                    onMenu={openMenu}
+                  />
+                ),
+              )}
             </ul>
           )}
         </div>

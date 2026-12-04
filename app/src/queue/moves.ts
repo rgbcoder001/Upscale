@@ -25,8 +25,11 @@ export async function moveJobs(ids: string[], place: Place) {
   await moveJobsTo(picked, index);
 }
 
-/** Moves `ids` (in queue order) to `index` among the jobs that stay in place. */
-export async function moveJobsTo(ids: string[], index: number) {
-  useQueue.getState().setReveal(ids[0]);
+/**
+ * Moves `ids` (in queue order) to `index` among the jobs that stay in place, then shows `reveal`:
+ * the first job, or `group:<key>` for a season's header (which stays folded).
+ */
+export async function moveJobsTo(ids: string[], index: number, reveal = ids[0]) {
+  useQueue.getState().setReveal(reveal);
   await api.moveMany(ids, index);
 }
