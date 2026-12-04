@@ -158,7 +158,8 @@ pub struct Settings {
     /// Drop the DTS, FLAC and PCM audio once a DD+ track stands in for it (TrueHD stays).
     pub drop_lossless: bool,
     /// A DD+ track already in the file (one an older version made) is made again from the
-    /// lossless track in its language, when there is one, and the old one is dropped.
+    /// lossless track in its language, when there is one, and the old one is dropped. DD+
+    /// with Atmos is never replaced.
     pub rebuild_dd_plus: bool,
     /// DeleteSource, and the finished file takes the source's place (its folder, `<stem>.mkv`).
     pub replace_source: bool,

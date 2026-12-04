@@ -12,6 +12,7 @@ Every Upscale release, newest first. Each section is the release's notes from `.
 
 - **A new option under Tracks only** in the Add sheet. When a file already has a DD+ track and still has the lossless track it came from (TrueHD, Atmos too, DTS-HD MA, FLAC or PCM), a new DD+ 5.1 is made from the lossless track and the old DD+ track is dropped.
 - **Files from earlier versions catch up**: DD+ from 7.1 TrueHD uses the track's own 5.1 mix (0.10.4), and a DTS copy of a DTS-HD MA track no longer gets a second DD+ (0.10.7).
+- **DD+ with Dolby Atmos is never replaced.** A rebuilt DD+ is plain 5.1, so a language whose DD+ carries Atmos (as streaming releases often do) is left exactly as it is.
 - **Left as it is**: a language with no lossless track keeps its DD+ (for example after Drop lossless), DD+ made from plain DTS stays, and commentary isn't touched.
 - The plan and the log say what's replaced: `drop #3 E-AC-3 [eng] English - DD+ 5.1 (made again from the lossless track)`.
 

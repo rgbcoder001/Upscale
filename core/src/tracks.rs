@@ -170,6 +170,14 @@ fn is_lossless_stream(s: &AudioStream) -> bool {
         || (codec == "dts" && s.profile.as_deref().is_some_and(|p| p.contains("HD MA")))
 }
 
+/// DD+ with Dolby Atmos (JOC): ffprobe's profile `Dolby Digital Plus + Dolby Atmos`. A
+/// rebuilt DD+ would be plain 5.1, so these are never replaced.
+fn is_dd_plus_atmos(s: &AudioStream) -> bool {
+    s.codec_name.eq_ignore_ascii_case("eac3")
+        && (s.profile.as_deref().is_some_and(|p| p.contains("Atmos"))
+            || s.title.as_deref().is_some_and(|t| t.contains("Atmos")))
+}
+
 /// [`plan_tracks`]; `rebuild_dd_plus` makes the DD+ track again from the lossless track of a
 /// language that already has one (RebuildDdPlus), so a file made by an older version gets the
 /// current DD+ encode, and drops the old DD+.
@@ -250,13 +258,16 @@ pub fn plan_tracks_with(
                     && iso_lang(o.language.as_deref(), None) == lang
                     && !o.title.as_deref().is_some_and(|t| COMMENTARY.is_match(t))
             });
-            // RebuildDdPlus: a language with a lossless track gets its DD+ made again
+            // RebuildDdPlus: a language with a lossless track gets its DD+ made again, unless
+            // its DD+ carries Atmos (a rebuilt one would be plain 5.1)
+            let in_lang = |o: &AudioStream| iso_lang(o.language.as_deref(), None) == lang;
             let rebuild = rebuild_dd_plus
                 && audio_streams.iter().any(|o| {
-                    is_lossless_stream(o)
-                        && iso_lang(o.language.as_deref(), None) == lang
-                        && !duplicates_dropped.contains(&o.index)
-                });
+                    is_lossless_stream(o) && in_lang(o) && !duplicates_dropped.contains(&o.index)
+                })
+                && !audio_streams
+                    .iter()
+                    .any(|o| is_dd_plus_atmos(o) && in_lang(o));
             if has_dd_plus && !rebuild {
                 return None;
             }
@@ -1177,6 +1188,38 @@ mod tests {
         let p = plan_tracks_with(&t, &st, &langs(&["jpn", "eng"]), true);
         assert_eq!((p.eac3.len(), p.dd_plus_replaced.as_slice()), (1, &[2][..]));
         assert_eq!(p.keep_audio, [1, 3]);
+
+        // DD+ with Atmos is never replaced: the rebuilt one would be plain 5.1
+        let t = [
+            mkv(1, "audio", "TrueHD", "eng", 8, None, false),
+            mkv(
+                2,
+                "audio",
+                "E-AC-3",
+                "eng",
+                6,
+                Some("English - DD+ 5.1"),
+                false,
+            ),
+        ];
+        let mut st = [
+            stream(1, "truehd", None, 8, "eng", None),
+            stream(
+                2,
+                "eac3",
+                Some("Dolby Digital Plus + Dolby Atmos"),
+                6,
+                "eng",
+                None,
+            ),
+        ];
+        let p = plan_tracks_with(&t, &st, &langs(&["eng"]), true);
+        assert!(p.eac3.is_empty() && p.dd_plus_replaced.is_empty());
+        assert_eq!(p.keep_audio, [1, 2]);
+        // Plain DD+ beside it in the same language: left as well, one language at a time
+        st[1].profile = None;
+        let p = plan_tracks_with(&t, &st, &langs(&["eng"]), true);
+        assert_eq!(p.dd_plus_replaced, [2], "without Atmos it's rebuilt");
     }
 
     #[test]
