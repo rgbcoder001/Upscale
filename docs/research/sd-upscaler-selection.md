@@ -2,6 +2,8 @@
 
 *December 2026. This study is the basis for the 0.13.0 defaults: the Real-ESRGAN + waifu2x route, the Topaz Iris option, 1080p output for small sources, and the per-show `AutoPick`.*
 
+*Show names in this paper and its charts are made up. Each stands for one real show, and the same name means the same show throughout.*
+
 ## Abstract
 
 We compared seven AI upscalers and two pre-processing steps on 480p and 576p animation: anime DVDs, Western cartoon DVDs, VHS and tape masters, web rips and fan encodes. The comparisons covered 26 shows. No single upscaler won everywhere.
@@ -17,7 +19,7 @@ Upscale 0.13 now picks the upscaler once per show from two sampled episodes. It 
 - picture size;
 - a new colour-detail measure that finds tape masters.
 
-Auto's pick looked best, or acceptable, on 24 of the 26 shows compared by eye. The two misses are a soft DVD (*Baki the Grappler*) and a 720p VHS transfer, which keeps the profile's Proteus although Iris looked better. We also tested a measure that catches it: comparing the two upscalers' outputs directly. We rejected it because it's unreliable near its cut-off and slow, as Figure 3 shows.
+Auto's pick looked best, or acceptable, on 24 of the 26 shows compared by eye. The two misses are a soft DVD (*Iron Brawler*) and a 720p VHS transfer, which keeps the profile's Proteus although Iris looked better. We also tested a measure that catches it: comparing the two upscalers' outputs directly. We rejected it because it's unreliable near its cut-off and slow, as Figure 3 shows.
 
 ## 1. The question
 
@@ -47,12 +49,12 @@ We set out to answer three questions:
 - A DPIR denoise and deblock pass before the AI model.
 
 **Judging.**
-- **Frames:** three frames per segment (four for the first DBZ tests, ten for the drift check in section 5.4), upscaled to the same output size.
+- **Frames:** three frames per segment (four for the first Thunder Saga Z tests, ten for the drift check in section 5.4), upscaled to the same output size.
 - **Viewing:** crops of line art, painted backgrounds and grain, shown at 100% on a 4K canvas next to a plain resize of the source.
 - **Order:** we chose the better upscaler for each show by eye before computing any measure, and wrote the verdicts down first. That way a number couldn't sway a verdict.
 
 **Encodes.**
-- The routes that passed were then run through the app's own command-line planner and encoder on 720-frame clips. For one full DBZ episode, we encoded the whole thing.
+- The routes that passed were then run through the app's own command-line planner and encoder on 720-frame clips. For one full Thunder Saga Z episode, we encoded the whole thing.
 - This checks speed, size, colour tags, audio and subtitles end to end.
 
 ## 3. Results by upscaler
@@ -72,7 +74,7 @@ We set out to answer three questions:
 
 **Why the waifu2x mix.** On its own, Real-ESRGAN makes painted backgrounds look slightly plastic. Mixing in 30% of a gentle waifu2x upscale brings back the paint texture and a hint of grain without softening lines. We judged 30% best of the mixes tried.
 
-**Why not Real-CUGAN.** Real-CUGAN repainted every source we tested: DVDs, VHS and web rips. It turned a VHS movie (*Mortal Kombat: The Journey Begins*) into flat vector art. Denoise level made little difference.
+**Why not Real-CUGAN.** Real-CUGAN repainted every source we tested: DVDs, VHS and web rips. It turned a VHS movie (*Arena Legends: The Movie*) into flat vector art. Denoise level made little difference.
 
 ## 4. Output size: 1080p, not 2160p, for sources of 720p and below
 
@@ -101,7 +103,7 @@ Bits per pixel is bitrate ÷ (width × height × frame rate). Codecs differ in e
 
 Untouched DVD rips sit around 0.35–2.3. Poor sources sit mostly below 0.27.
 
-The overlap below 0.27 can't be resolved by bitrate. Efficient fan encodes (*One Pace*, *TMNT 2003*) sit at the same bitrate as poor sources (*TMNT 1987*, the *Naruto* AMV). Real-ESRGAN was better on the first pair and clearly worse on the second.
+The overlap below 0.27 can't be resolved by bitrate. Efficient fan encodes (*Pirate Recut*, *Sewer Squad 2003*) sit at the same bitrate as poor sources (*Sewer Squad 1987*, the *Ninja* AMV). Real-ESRGAN was better on the first pair and clearly worse on the second.
 
 **The two mistakes aren't equal.**
 - Iris on a good source is only slightly less crisp.
@@ -117,7 +119,7 @@ Two rules come with the bitrate check:
 
 ![Figure 2](img/fig2-tape-colour-detail.svg)
 
-*Mortal Kombat: Defenders of the Realm* was mastered on tape but released at DVD bitrate. Nothing ffprobe reports gives it away, and Real-ESRGAN kept its dot crawl and colour bleed.
+*Arena Legends* was mastered on tape but released at DVD bitrate. Nothing ffprobe reports gives it away, and Real-ESRGAN kept its dot crawl and colour bleed.
 
 Tape's composite colour carrier leaves busy, smeared edges in the colour planes. A clean digital master has colour edges far weaker than its brightness edges. So for an SD show that passes the bitrate test, `analyze.py --tape` measures the colour detail:
 
@@ -126,16 +128,16 @@ Tape's composite colour carrier leaves busy, smeared edges in the colour planes.
 - **Cut-off:** 0.52, in the gap.
 - **Cost:** about 2–5 seconds per sampled episode.
 
-We also tried an edge-width measure, which separated the tape master just as well. We dropped it because film grain inflated it: *Dragon Ball Z* and *Dragon Ball* (1986) measured as wide as tape.
+We also tried an edge-width measure, which separated the tape master just as well. We dropped it because film grain inflated it: *Thunder Saga Z* and *Thunder Saga* (1986) measured as wide as tape.
 
 ### 5.3 Measures that didn't work
 
-We tested these on the source alone, and none of them separated the soft sources (*Baki*, *TMNT 1987*) from good ones:
+We tested these on the source alone, and none of them separated the soft sources (*Iron Brawler*, *Sewer Squad 1987*) from good ones:
 
 - **Sharpness:** high-frequency energy.
 - **Noise:** the estimate the app's analysis already makes.
 - **Ringing and edge width.**
-- **Colour detail:** Baki's 0.20 sits among the clean DVDs in Figure 2.
+- **Colour detail:** Iron Brawler's 0.20 sits among the clean DVDs in Figure 2.
 
 ### 5.4 Comparing the outputs directly (rejected)
 
@@ -152,8 +154,8 @@ On a soft source, Real-ESRGAN invents heavy outlines, so it drifts much more tha
 **First test.** On three frames per show this looked promising. A cut-off of 1.3 sorted all 19 earlier shows correctly. It also kept seven fresh shows on Real-ESRGAN, all of which Real-ESRGAN won by eye.
 
 **Ten frames.** With ten frames per show near the cut-off, the medians still split, but only by about 0.1, while single frames ranged by ±0.4. At realistic sample sizes:
-- clean shows near the line (*DBZ*, *One Pace*, *.hack//SIGN*) would sometimes get Iris;
-- borderline poor shows (*Gargoyles*) would sometimes still get Real-ESRGAN.
+- clean shows near the line (*Thunder Saga Z*, *Pirate Recut*, *Data Wanderer*) would sometimes get Iris;
+- borderline poor shows (*Stone Guardians*) would sometimes still get Real-ESRGAN.
 
 **Cost.** The check would also add 2–3 minutes of rendering to every plan, and it needs both upscalers installed at planning time.
 
@@ -185,8 +187,8 @@ flowchart TD
 | Outcome | Shows |
 |---|---|
 | Best upscaler picked | 20 |
-| Iris picked where Real-ESRGAN was slightly better, Iris still good | 4 (*Tenchi Universe*, *Pokémon*, *One Pace*, *TMNT 2003*) |
-| Worse upscaler picked | 2 (*Baki the Grappler*: soft DVD, gets Real-ESRGAN; *Mortal Kombat: The Journey Begins*: 720p VHS, gets Proteus where Iris was better) |
+| Iris picked where Real-ESRGAN was slightly better, Iris still good | 4 (*Shrine Keeper*, *Pocket Critters*, *Pirate Recut*, *Sewer Squad 2003*) |
+| Worse upscaler picked | 2 (*Iron Brawler*: soft DVD, gets Real-ESRGAN; *Arena Legends: The Movie*: 720p VHS, gets Proteus where Iris was better) |
 
 For shows like these, choose **Topaz Iris** in the Add sheet's Upscaler menu.
 
