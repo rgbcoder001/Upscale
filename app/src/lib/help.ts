@@ -10,8 +10,8 @@ const HANDBRAKE_RULE =
 
 /** One line under the profile buttons. */
 export const PROFILE_SUMMARY: Record<ProfileId, string> = {
-  "anime-topaz": "Upscales anime to 4K with Topaz Video AI (Proteus), then encodes to AV1.",
-  anime: "Upscales anime to 4K with Real-CUGAN (vs-mlrt), an anime-trained model, with denoising, then encodes to AV1.",
+  "anime-topaz": "Upscales anime and cartoons with Topaz Video AI, or Real-ESRGAN for clean SD, picked per show, then encodes to AV1.",
+  anime: "Upscales anime to 4K with Real-CUGAN or Real-ESRGAN (vs-mlrt), anime-trained models, then encodes to AV1.",
   "anime-av1": "Keeps anime at its own size: crops black bars, undoes telecine and encodes to AV1. No AI upscaling.",
   cg: "Upscales CG and 3D animation to 4K with Topaz Video AI, then encodes to AV1. English audio by default.",
   live: "Encodes live action with HandBrake at its own size (AV1, CRF 14, SSIM tune). No upscaling.",
@@ -42,12 +42,22 @@ export const ADD_HELP = {
     "Quality target for the AV1 encode: lower is better quality and bigger files. Each step of 1 changes the size by roughly 10%. Blank uses the profile's default.",
   preset:
     "Encoder speed from 0 (slowest, smallest) to 13 (fastest). 5 is a good balance; 4 saves a little space for a lot more time, 6–8 are much faster. Blank uses 5.",
+  model:
+    "The AI model for the Anime profile. Real-CUGAN cleans hard: on grainy DVDs it can flatten painted backgrounds, draw dark outlines around them and darken line art. Real-ESRGAN keeps lines and colours as drawn. Real-ESRGAN + waifu2x also keeps some grain and texture: the best match for grainy SD and DVD anime.",
+  height:
+    "How tall the upscaled picture is. Auto makes 1080p from SD and 720p sources and 4K from the rest: from SD and 720p, a 4K upscale looks the same on a 4K TV as 1080p but takes over twice the time and space.",
+  keepAudioTitles:
+    "Adds the source's own track title to each audio name, e.g. English - DD+ 2.0 - 1999 Original FUNi Dub, so several dubs or mixes in one language stay tellable apart. Format and channel words the title repeats are left out.",
   denoise:
     "Real-CUGAN's noise removal before upscaling. Auto measures each file's noise and picks a level. Light keeps more texture; Strong cleans noisy DVDs but can smooth fine lines.",
   native:
     "Many anime are drawn below 1080p and scaled up for Blu-ray. Auto finds that true resolution and works from it, which gives sharper lines. Off upscales the 1080p picture as it is.",
+  autoPick:
+    "Auto checks two episodes of each show (or the movie) and picks one upscaler for all of it: Real-ESRGAN + waifu2x for clean SD such as DVDs (Windows), Topaz Iris for web, tape and low-bitrate rips, Proteus for 720p and up. Tape-mastered shows go to Iris too. The plan says why.",
+  topazModel:
+    "Proteus is faithful and gentle: best for clean DVDs and HD. Iris cleans noisy, tape-sourced (VHS) and low-bitrate SD, such as old TV rips and web videos, and keeps line colours as drawn. Topaz tvai_up settings below replace this choice.",
   topaz:
-    "The Topaz upscaling filter, as tvai_up settings. Blank uses Proteus 4 with Upscale's tested settings. Only change it if you know Topaz's filter options.",
+    "The Topaz upscaling filter, as tvai_up settings. Blank uses the Topaz model's preset with Upscale's tested settings. Only change it if you know Topaz's filter options.",
   defaultAudio:
     "Which audio track players pick first, as a language code (eng, jpn, …). Blank uses the profile's rule: anime picks English when it has more channels, else Japanese.",
   defaultSubtitles:

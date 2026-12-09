@@ -1,13 +1,13 @@
 # Upscale
 
 Desktop app that batch-upscales anime and CG animation to 4K and encodes to AV1. It replaces
-`reference/upscale.ps1`. See [CONTRIBUTING.md](CONTRIBUTING.md) to work on it. [CHANGELOG.md](CHANGELOG.md) has every release's notes in one place.
+`reference/upscale.ps1`. See [CONTRIBUTING.md](CONTRIBUTING.md) to work on it. [CHANGELOG.md](CHANGELOG.md) has every release's notes in one place, and [docs/research/](docs/research/) the tests behind the upscaler choices.
 
 ## Layout
 
 - `core/`: Rust engine (`upscale_core` lib + `upscale-cli` binary). No Tauri dependency.
 - `app/`: Tauri 2 shell (`app/src-tauri`) and React + TypeScript UI (`app/src`).
-- `resources/scripts/`: `upscale.vpy` and `analyze.py`, bundled with the app. `analyze.py` matches `reference/`; `upscale.vpy` adds the optional `fps` and `seconds` arguments.
+- `resources/scripts/`: `upscale.vpy` and `analyze.py`, bundled with the app. `analyze.py` adds `--tape` (tape-master detection for AutoPick); `upscale.vpy` adds the optional `fps` and `seconds` arguments.
 - `reference/`: the PowerShell version. Read-only.
 
 ## Prerequisites (Windows)

@@ -13,6 +13,15 @@ use crate::{Error, ProfileId, Result};
 pub const SETTINGS_FILE: &str = "upscale-settings.json";
 
 pub const DEFAULT_TOPAZ_FILTER: &str = "model=prob-4:scale=0:preblur=0.25:noise=0.75:details=0.75:halo=0.15:blur=0.5:compression=0.5:estimate=8:blend=0.75:device=0:vram=1:instances=1";
+/// Topaz Iris (`TopazModel` = `iris`) with its settings estimated from the picture: cleaner than
+/// Proteus on noisy, tape-sourced and low-bitrate SD, and keeps line colour.
+pub const IRIS_TOPAZ_FILTER: &str = "model=iris-3:scale=0:preblur=0:noise=0:details=0:halo=0:blur=0:compression=0:estimate=8:device=0:vram=1:instances=1";
+/// Sources this tall or shorter go to [`SMALL_SOURCE_HEIGHT`] unless `Height` is set: from SD
+/// and 720p, 4K looks the same as 1080p on a 4K TV and is over twice the size.
+pub const SMALL_SOURCE_MAX: u32 = 720;
+pub const SMALL_SOURCE_HEIGHT: u32 = 1080;
+/// The waifu2x share `AutoPick` uses with Real-ESRGAN (the Add sheet's "Real-ESRGAN + waifu2x").
+pub const SD_BLEND: f64 = 0.3;
 pub const DEFAULT_SVT_PARAMS: &str = "enable-qm=1:qm-min=0:chroma-qm-min=4:enable-variance-boost=1:variance-boost-strength=3:adaptive-film-grain=1:film-grain=2";
 /// The live-action settings, used with CRF 14 and the SSIM tune.
 pub const LIVE_SVT_PARAMS: &str = "enable-qm=1:qm-min=2:chroma-qm-min=8:qp-scale-compress-strength=1:variance-boost-strength=2:adaptive-film-grain=1:film-grain=4";
@@ -24,6 +33,7 @@ pub const FILE_KEYS: &[&str] = &[
     "Content",
     "Upscaler",
     "TopazFilter",
+    "TopazModel",
     "TopazPath",
     "Model",
     "Onnx",
@@ -55,16 +65,23 @@ pub const FILE_KEYS: &[&str] = &[
     "TracksOnly",
     "DropLossless",
     "RebuildDdPlus",
+    "Height",
+    "Blend",
+    "KeepAudioTitles",
+    "AutoPick",
 ];
 
 /// Keys only a job option can set (script parameters that a settings file can't).
+/// `Picked` and `PickNote` are `AutoPick`'s result for a show, kept with its jobs so every
+/// episode (and a later replan) uses the same upscaler.
 pub const OPTION_ONLY_KEYS: &[&str] = &[
-    "Height",
     "Start",
     "Frames",
     "Backend",
     "OutputDir",
     "SourceIsRip",
+    "Picked",
+    "PickNote",
 ];
 
 macro_rules! choice {
@@ -91,7 +108,12 @@ macro_rules! choice {
 }
 
 choice!(Upscaler { Auto = "auto", Vs = "vs", Topaz = "topaz", None = "none" });
-choice!(Model { Cugan = "cugan", Onnx = "onnx" });
+choice!(
+    /// `AutoPick`'s choice for a show (see `pick.rs`).
+    Pick { Esrgan = "esrgan", Iris = "iris", Profile = "profile" }
+);
+choice!(TopazModel { Proteus = "proteus", Iris = "iris" });
+choice!(Model { Cugan = "cugan", Onnx = "onnx", Esrgan = "esrgan" });
 choice!(Backend { Trt = "trt", Cuda = "cuda", Dml = "dml", Ncnn = "ncnn" });
 choice!(Analysis { Auto = "auto", Episode = "episode", Off = "off" });
 choice!(CropMode { Auto = "auto", Off = "off" });
@@ -107,6 +129,14 @@ pub struct Settings {
     pub content: ProfileId,
     pub upscaler: Upscaler,
     pub topaz_filter: String,
+    /// Picks the Topaz filter preset when `TopazFilter` isn't set.
+    pub topaz_model: TopazModel,
+    /// Anime (Topaz) only: pick the upscaler per show from its files (see `pick.rs`). On by
+    /// default; off when the upscaler, Topaz model or filter, or vs-mlrt model is set.
+    pub auto_pick: bool,
+    /// `AutoPick`'s result for this show, once its files have been looked at.
+    pub picked: Option<Pick>,
+    pub pick_note: String,
     pub topaz_path: Option<PathBuf>,
     /// `None` until resolved: ONNX if a model file is given or found, else Real-CUGAN.
     pub model: Option<Model>,
@@ -117,6 +147,12 @@ pub struct Settings {
     /// Source matrix; empty = detect.
     pub matrix: String,
     pub height: u32,
+    /// `Height` wasn't set: sources of [`SMALL_SOURCE_MAX`] and below go to
+    /// [`SMALL_SOURCE_HEIGHT`] instead (see [`Settings::target_height`]).
+    pub height_auto: bool,
+    /// 0-1: how much of a gentle waifu2x CUNet upscale is mixed into the model's output
+    /// (vs-mlrt route). Keeps grain and painted texture on grainy SD sources.
+    pub blend: f64,
     pub analysis: Analysis,
     pub crop: CropMode,
     pub ivtc: IvtcSetting,
@@ -157,6 +193,9 @@ pub struct Settings {
     pub tracks_only: bool,
     /// Drop the DTS, FLAC and PCM audio once a DD+ track stands in for it (TrueHD stays).
     pub drop_lossless: bool,
+    /// Audio track names keep the source title after `Language - Format Channels`, minus the
+    /// format and channel words it repeats, so several dubs in one language stay apart.
+    pub keep_audio_titles: bool,
     /// A DD+ track already in the file (one an older version made) is made again from the
     /// lossless track in its language, when there is one, and the old one is dropped. DD+
     /// with Atmos is never replaced.
@@ -177,6 +216,10 @@ impl Default for Settings {
             content: ProfileId::AnimeTopaz,
             upscaler: Upscaler::Auto,
             topaz_filter: DEFAULT_TOPAZ_FILTER.into(),
+            topaz_model: TopazModel::Proteus,
+            auto_pick: true,
+            picked: None,
+            pick_note: String::new(),
             topaz_path: None,
             model: None,
             onnx: None,
@@ -184,6 +227,8 @@ impl Default for Settings {
             noise: -1,
             matrix: String::new(),
             height: 2160,
+            height_auto: true,
+            blend: 0.0,
             analysis: Analysis::Auto,
             crop: CropMode::Auto,
             ivtc: IvtcSetting::Auto,
@@ -210,6 +255,7 @@ impl Default for Settings {
             vmaf: false,
             tracks_only: false,
             drop_lossless: false,
+            keep_audio_titles: false,
             rebuild_dd_plus: false,
             replace_source: false,
             output_dir: None,
@@ -219,6 +265,11 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// `AutoPick` is on and the show's files haven't been looked at yet.
+    pub fn needs_pick(&self) -> bool {
+        self.auto_pick && self.picked.is_none()
+    }
+
     /// Sources below the target height are upscaled, except with Anime AV1 and live action
     /// (unless `Upscaler` names an upscaler) or when `Upscaler` is `none`.
     pub fn upscales(&self) -> bool {
@@ -229,6 +280,16 @@ impl Settings {
             Upscaler::None => false,
             Upscaler::Auto => !matches!(self.content, ProfileId::AnimeAv1 | ProfileId::Live),
             Upscaler::Vs | Upscaler::Topaz => true,
+        }
+    }
+
+    /// The upscaled height for a source this tall: `Height`, or 1080p for SD and 720p sources
+    /// when `Height` isn't set.
+    pub fn target_height(&self, src_height: u32) -> u32 {
+        if self.height_auto && src_height <= SMALL_SOURCE_MAX {
+            self.height.min(SMALL_SOURCE_HEIGHT)
+        } else {
+            self.height
         }
     }
 
@@ -283,6 +344,10 @@ impl Settings {
             }
             "Upscaler" => self.upscaler = choice(v, Upscaler::parse, Upscaler::allowed())?,
             "TopazFilter" => self.topaz_filter = as_string(v)?,
+            "TopazModel" => self.topaz_model = choice(v, TopazModel::parse, TopazModel::allowed())?,
+            "AutoPick" => self.auto_pick = as_bool(v)?,
+            "Picked" => self.picked = Some(choice(v, Pick::parse, Pick::allowed())?),
+            "PickNote" => self.pick_note = as_string(v)?,
             "TopazPath" => self.topaz_path = Some(PathBuf::from(as_string(v)?)),
             "Model" => self.model = Some(choice(v, Model::parse, Model::allowed())?),
             "Onnx" => {
@@ -307,7 +372,17 @@ impl Settings {
                 }
                 self.matrix = s;
             }
-            "Height" => self.height = as_uint(v)?,
+            "Height" => {
+                self.height = as_uint(v)?;
+                self.height_auto = false;
+            }
+            "Blend" => {
+                let b = as_f64(v)?;
+                if !(0.0..=1.0).contains(&b) {
+                    return Err(format!("{b} is not between 0 and 1"));
+                }
+                self.blend = b;
+            }
             "Analysis" => self.analysis = choice(v, Analysis::parse, Analysis::allowed())?,
             "Crop" => self.crop = choice(v, CropMode::parse, CropMode::allowed())?,
             "Ivtc" => self.ivtc = choice(v, IvtcSetting::parse, IvtcSetting::allowed())?,
@@ -346,6 +421,7 @@ impl Settings {
             "Vmaf" => self.vmaf = as_bool(v)?,
             "TracksOnly" => self.tracks_only = as_bool(v)?,
             "DropLossless" => self.drop_lossless = as_bool(v)?,
+            "KeepAudioTitles" => self.keep_audio_titles = as_bool(v)?,
             "RebuildDdPlus" => self.rebuild_dd_plus = as_bool(v)?,
             "ReplaceSource" => self.replace_source = as_bool(v)?,
             "SourceIsRip" => self.source_is_rip = as_bool(v)?,
@@ -579,6 +655,43 @@ pub fn resolve(options: &Map<String, Value>, files: &[PathBuf]) -> Result<Resolv
         explicit.insert(canonical.to_string());
     }
 
+    // AutoPick applies to Anime (Topaz) when nothing names the upscaler
+    s.auto_pick = s.auto_pick
+        && s.content == ProfileId::AnimeTopaz
+        && !s.tracks_only
+        && !["Upscaler", "TopazModel", "TopazFilter", "Model", "Onnx"]
+            .iter()
+            .any(|k| explicit.contains(*k));
+    let mut notes = Vec::new();
+    if s.auto_pick
+        && let Some(pick) = s.picked
+    {
+        match pick {
+            Pick::Esrgan => {
+                s.upscaler = Upscaler::Vs;
+                s.model = Some(Model::Esrgan);
+                if !explicit.contains("Blend") {
+                    s.blend = SD_BLEND;
+                }
+            }
+            Pick::Iris => s.topaz_model = TopazModel::Iris,
+            Pick::Profile => {}
+        }
+        let name = match pick {
+            Pick::Esrgan => "Real-ESRGAN + waifu2x",
+            Pick::Iris => "Topaz Iris",
+            Pick::Profile => "the profile's upscaler",
+        };
+        let why = if s.pick_note.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", s.pick_note)
+        };
+        notes.push(format!("Upscaler picked for this show: {name}{why}"));
+    }
+    if s.topaz_model == TopazModel::Iris && !explicit.contains("TopazFilter") {
+        s.topaz_filter = IRIS_TOPAZ_FILTER.into();
+    }
     if s.content == ProfileId::Live {
         if !explicit.contains("Crf") {
             s.crf = 14;
@@ -608,7 +721,7 @@ pub fn resolve(options: &Map<String, Value>, files: &[PathBuf]) -> Result<Resolv
         files: files.to_vec(),
         applied,
         warnings,
-        notes: Vec::new(),
+        notes,
     })
 }
 
@@ -638,6 +751,67 @@ mod tests {
             std::fs::write(p, body).unwrap();
         }
         dir
+    }
+
+    #[test]
+    fn auto_pick_sets_the_upscaler_for_anime_topaz() {
+        let r = |v: Value| resolve(v.as_object().unwrap(), &[]).unwrap().settings;
+        // On by default for Anime (Topaz); nothing changes until a show has been looked at
+        let s = r(json!({}));
+        assert!(s.needs_pick() && s.use_topaz());
+        assert_eq!(s.topaz_filter, DEFAULT_TOPAZ_FILTER);
+        let s = r(json!({ "Picked": "esrgan" }));
+        assert!(s.uses_vs_mlrt() && !s.use_topaz());
+        assert_eq!((s.model, s.blend), (Some(Model::Esrgan), SD_BLEND));
+        let s = r(json!({ "Picked": "iris", "PickNote": "low bitrate" }));
+        assert!(s.use_topaz() && !s.needs_pick());
+        assert_eq!(s.topaz_filter, IRIS_TOPAZ_FILTER);
+        let s = r(json!({ "Picked": "profile" }));
+        assert_eq!(s.topaz_filter, DEFAULT_TOPAZ_FILTER);
+        // Off when switched off, for other profiles, or when the upscaler is named
+        for opts in [
+            json!({ "AutoPick": false, "Picked": "esrgan" }),
+            json!({ "Content": "anime", "Picked": "iris" }),
+            json!({ "Content": "cg", "Picked": "esrgan" }),
+            json!({ "TopazModel": "proteus", "Picked": "esrgan" }),
+            json!({ "Upscaler": "topaz", "Picked": "esrgan" }),
+            json!({ "TopazFilter": "model=prob-4", "Picked": "iris" }),
+            json!({ "TracksOnly": true }),
+        ] {
+            let s = r(opts.clone());
+            assert!(!s.auto_pick, "{opts}");
+            assert_ne!(s.topaz_filter, IRIS_TOPAZ_FILTER, "{opts}");
+            assert_ne!(s.model, Some(Model::Esrgan), "{opts}");
+        }
+        let notes = resolve(
+            json!({ "Picked": "iris", "PickNote": "low bitrate" })
+                .as_object()
+                .unwrap(),
+            &[],
+        )
+        .unwrap()
+        .notes;
+        assert_eq!(
+            notes,
+            ["Upscaler picked for this show: Topaz Iris (low bitrate)"]
+        );
+    }
+
+    #[test]
+    fn topaz_model_picks_the_filter_unless_one_is_set() {
+        let r = resolve(json!({ "TopazModel": "Iris" }).as_object().unwrap(), &[]).unwrap();
+        assert_eq!(r.settings.topaz_filter, IRIS_TOPAZ_FILTER);
+        let r = resolve(json!({}).as_object().unwrap(), &[]).unwrap();
+        assert_eq!(r.settings.topaz_filter, DEFAULT_TOPAZ_FILTER);
+        let r = resolve(
+            json!({ "TopazModel": "iris", "TopazFilter": "model=prob-4" })
+                .as_object()
+                .unwrap(),
+            &[],
+        )
+        .unwrap();
+        assert_eq!(r.settings.topaz_filter, "model=prob-4");
+        assert!(resolve(json!({ "TopazModel": "gaia" }).as_object().unwrap(), &[]).is_err());
     }
 
     #[test]

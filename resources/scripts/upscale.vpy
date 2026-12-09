@@ -7,7 +7,8 @@
 #                      prep = decode/IVTC/crop/trim only, 10-bit BT.709, for Topaz to upscale
 #   mlrt               folder containing vsmlrt.py
 #   mlrt_root          folder to search for the vs-mlrt plugin DLLs (default: mlrt)
-#   model              cugan | onnx               (default cugan)
+#   model              cugan | onnx | esrgan      (default cugan; esrgan = Real-ESRGAN AnimeVideo v3,
+#                      4x, from vs-mlrt's models folder)
 #   onnx               path to an .onnx upscaling model (when model=onnx, e.g. AnimeJaNai V3;
 #                      any scale works: passes repeat until the frame reaches the target height)
 #   backend            trt | cuda | dml | ncnn    (default trt)
@@ -28,6 +29,8 @@
 #   temporal           1 = temporal stabilisation              (default 0)
 #   temporal_strength  0 = default for the method in use
 #   height             output height              (default 2160)
+#   blend              0-1: mix in this much of a gentle waifu2x CUNet upscale, which keeps
+#                      grain and painted texture the model smooths away (default 0)
 #   width              widest output allowed; a wider picture is fitted to this width and
 #                      comes out shorter than height (default 0 = no limit)
 #   start / frames     test-clip range (frames 0 = whole episode)
@@ -134,6 +137,9 @@ deband = arg("deband", "0") == "1"
 temporal = arg("temporal", "0") == "1"
 temporal_strength = int(arg("temporal_strength", "0"))
 crop = [int(arg(f"crop_{side}", "0")) for side in "lrtb"]
+blend = float(arg("blend", "0") or 0)
+if not 0 <= blend <= 1:
+    raise vs.Error("upscale.vpy: blend must be between 0 and 1")
 
 
 def parse_sar(text):
@@ -177,11 +183,22 @@ else:
 # spread across interlaced fields. Field matching rebuilds the original frames so
 # combing isn't upscaled; decimation then drops the duplicate frame in each 5.
 if ivtc in ("match", "decimate"):
-    if clip.format.bits_per_sample != 8:
-        raise vs.Error("upscale.vpy: inverse telecine needs an 8-bit source")
-    clip = core.vivtc.VFM(clip, order=0 if field == "bff" else 1, mode=1)
-    if ivtc == "decimate":
-        clip = core.vivtc.VDecimate(clip)
+    order = 0 if field == "bff" else 1
+    if clip.format.bits_per_sample == 8:
+        clip = core.vivtc.VFM(clip, order=order, mode=1)
+        if ivtc == "decimate":
+            clip = core.vivtc.VDecimate(clip)
+    else:
+        # vivtc analyses 8-bit only (e.g. a 10-bit AV1 re-encode of a DVD): match and decimate
+        # on an 8-bit copy and take the frames from the full-depth clip (clip2)
+        if clip.format.sample_type != vs.INTEGER:
+            raise vs.Error("upscale.vpy: inverse telecine needs an integer source")
+        probe = core.resize.Point(clip, format=clip.format.replace(bits_per_sample=8))
+        matched = core.vivtc.VFM(probe, order=order, mode=1, clip2=clip)
+        if ivtc == "decimate":
+            matched8 = core.vivtc.VFM(probe, order=order, mode=1)
+            matched = core.vivtc.VDecimate(matched8, clip2=matched)
+        clip = matched
     log(f"inverse telecine: {ivtc}")
 
 # Remove black bars (pillarbox / letterbox / overscan) so they aren't upscaled
@@ -259,18 +276,55 @@ def model_pass(rgb):
         if not onnx:
             raise vs.Error("upscale.vpy: model=onnx needs -a onnx=<path to .onnx>")
         return vsmlrt.inference(rgb, onnx, backend=be)
+    if model == "esrgan":
+        return vsmlrt.RealESRGAN(rgb, model=vsmlrt.RealESRGANModel.animevideov3, backend=be)
     raise vs.Error(f"upscale.vpy: unknown model '{model}'")
 
 
+def waifu2x_to(rgb, w, h):
+    # Gentle reference upscale for blend: waifu2x CUNet 2x passes (no denoise on the first,
+    # conservative on later ones) until it reaches the model output's size
+    up = rgb
+    while up.height < h:
+        up = vsmlrt.Waifu2x(up, noise=0 if up is rgb else -1, scale=2,
+                            model=vsmlrt.Waifu2xModel.cunet, backend=be)
+    return core.resize.Spline36(up, width=w, height=h)
+
+
+def pad_mod4(rgb):
+    # Real-CUGAN and waifu2x need sizes divisible by 4 (TensorRT rejects e.g. 708x470 or a
+    # 710-wide DVD). Mirror the last rows/columns into the padding so the models see no hard
+    # edge, and trim the upscaled padding off afterwards.
+    pw, ph = (-rgb.width) % 4, (-rgb.height) % 4
+    if pw:
+        strip = core.std.FlipHorizontal(core.std.Crop(rgb, left=rgb.width - pw))
+        rgb = core.std.StackHorizontal([rgb, strip])
+    if ph:
+        strip = core.std.FlipVertical(core.std.Crop(rgb, top=rgb.height - ph))
+        rgb = core.std.StackVertical([rgb, strip])
+    return rgb, pw, ph
+
+
 def upscale(c):
-    up = to_model_rgb(c)
-    # Run the model until the frame is at least the target height (up to 3 passes),
-    # so the final resize is always a downscale, never a plain upscale.
+    rgb, pad_w, pad_h = pad_mod4(to_model_rgb(c))
+    up = rgb
+    # Run the model until the frame is at least the target height (up to 3 passes), so the
+    # final resize is a downscale. Exception: once a pass reaches 85% of the target (a 4x model
+    # takes 480p to 1920 for 2160), a small resize finishes instead of an extra pass that would
+    # quadruple the work for no visible gain.
     passes = 0
     while up.height < target_h and passes < 3:
+        if passes and up.height >= target_h * 0.85:
+            break
         up = model_pass(up)
         passes += 1
     log(f"{passes} model pass(es): {c.width}x{c.height} -> {up.width}x{up.height} -> {out_w}x{target_h}")
+    if blend > 0:
+        up = core.std.Merge(up, waifu2x_to(rgb, up.width, up.height), weight=blend)
+        log(f"blended {blend:g} waifu2x CUNet")
+    if pad_w or pad_h:
+        f = up.height // rgb.height
+        up = core.std.Crop(up, right=pad_w * f, bottom=pad_h * f)
 
     # Output is HD, so convert to BT.709 regardless of the source matrix
     return core.resize.Spline36(

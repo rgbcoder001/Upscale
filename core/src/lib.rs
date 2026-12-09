@@ -20,6 +20,7 @@ pub mod gpu;
 pub mod lang;
 pub mod library;
 pub mod log;
+pub mod pick;
 pub mod pipeline;
 pub mod plan;
 pub mod platform;

@@ -946,6 +946,18 @@ impl Engine {
                     return engine.apply_plan(&group, &paths, Err(e));
                 }
             };
+            // One upscaler per show (AutoPick), kept with its jobs so each episode and a later
+            // replan use the same one
+            let options = match batch::with_pick(&input, &files, &options, &runner, &probe, &log) {
+                Ok(o) => o,
+                Err(e) => {
+                    let paths: Vec<PathBuf> = files.iter().map(|f| f.path.clone()).collect();
+                    return engine.apply_plan(&group, &paths, Err(e));
+                }
+            };
+            if options.contains_key("Picked") {
+                engine.keep_pick(&group, &options);
+            }
             let prepare = |files: Vec<VideoFile>| {
                 batch::prepare_files(
                     &input,
@@ -974,6 +986,25 @@ impl Engine {
                 engine.apply_plan(&group, &paths, prepare(files));
             }
         });
+    }
+
+    /// Stores `AutoPick`'s result in the options of the group's jobs that don't have one yet.
+    fn keep_pick(&self, group: &str, options: &Map<String, Value>) {
+        {
+            let mut st = self.0.state.lock().expect("state");
+            for j in st
+                .jobs
+                .iter_mut()
+                .filter(|j| j.group == group && !j.options.contains_key("Picked"))
+            {
+                for k in ["Picked", "PickNote"] {
+                    if let Some(v) = options.get(k) {
+                        j.options.insert(k.into(), v.clone());
+                    }
+                }
+            }
+        }
+        self.changed();
     }
 
     fn has_job(&self, group: &str, file: &Path) -> bool {

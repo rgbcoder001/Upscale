@@ -37,6 +37,15 @@ export interface AddForm {
   rebuildDdPlus: boolean;
   crf: string;
   preset: string;
+  /** Anime (vs-mlrt) model: Real-CUGAN, or Real-ESRGAN AnimeVideo v3 alone or with waifu2x mixed in. */
+  model: "cugan" | "esrgan" | "esrgan-blend";
+  /** Upscaled output height. Auto: 1080p for SD and 720p sources, 4K for the rest (the engine's default). */
+  height: "auto" | "2160" | "1080";
+  /**
+   * Topaz model: Proteus or Iris (noisy, tape and low-bitrate SD). Auto: Anime (Topaz) picks per
+   * show (Real-ESRGAN + waifu2x for clean SD, Iris for poor SD, Proteus for 720p and up); CG uses Proteus.
+   */
+  topazModel: "auto" | "proteus" | "iris";
   denoise: "auto" | "none" | "light" | "strong";
   native: "auto" | "off";
   topazFilter: string;
@@ -50,6 +59,8 @@ export interface AddForm {
   original: OriginalFile;
   /** Drop DTS, FLAC and PCM audio once its DD+ track exists (TrueHD stays). */
   dropLossless: boolean;
+  /** Audio names keep the source's title (which dub, which score). */
+  keepAudioTitles: boolean;
   /** Measure VMAF after the encode (encode-only jobs). */
   vmaf: boolean;
   /** Extra settings as a JSON object, for power users. */
@@ -63,6 +74,9 @@ export function defaultForm(profile: ProfileId, original: OriginalFile = "keep",
     rebuildDdPlus: false,
     crf: "",
     preset: "",
+    model: "cugan",
+    height: "auto",
+    topazModel: "auto",
     denoise: "auto",
     native: "auto",
     topazFilter: "",
@@ -73,6 +87,7 @@ export function defaultForm(profile: ProfileId, original: OriginalFile = "keep",
     resumable: true,
     original,
     dropLossless,
+    keepAudioTitles: false,
     vmaf: false,
     advanced: "",
   };
@@ -85,9 +100,15 @@ export function withoutGrain(params: string): string {
 }
 
 const noise = { none: -1, light: 0, strong: 3 } as const;
+/** Blend for "esrgan-blend": the share of waifu2x that kept grain and painted backgrounds on DVD tests. */
+export const SD_BLEND = 0.3;
+/** Profiles that upscale (and so take an output height). */
+export const upscales = (p: ProfileId) => p !== "anime-av1" && p !== "live";
 
 /** Set by the engine on a ripped title; it keeps them when the job is edited. */
 const RIP_KEYS = ["OutputDir", "DeleteSource", "SourceIsRip"];
+/** Stored by the engine once it has picked an upscaler for a show (AutoPick). */
+const PICK_KEYS = ["Picked", "PickNote"];
 
 /**
  * The form for a job's existing options (editing a queued job): the reverse of
@@ -97,6 +118,8 @@ const RIP_KEYS = ["OutputDir", "DeleteSource", "SourceIsRip"];
 export function formFromOptions(options: Record<string, unknown>, fallback: ProfileId): AddForm {
   const o = { ...options };
   if (o.SourceIsRip === true) for (const k of RIP_KEYS) delete o[k];
+  // The engine's per-show pick: an edited job is looked at again
+  for (const k of PICK_KEYS) delete o[k];
   const take = (k: string) => {
     const v = o[k];
     delete o[k];
@@ -115,6 +138,14 @@ export function formFromOptions(options: Record<string, unknown>, fallback: Prof
   }
   if (Number.isInteger(o.Crf)) f.crf = String(take("Crf"));
   if (Number.isInteger(o.Preset)) f.preset = String(take("Preset"));
+  if (upscales(profile) && (o.Height === 1080 || o.Height === 2160)) {
+    f.height = String(take("Height")) as AddForm["height"];
+  }
+  if (profile === "anime" && o.Model === "esrgan") {
+    f.model = o.Blend === SD_BLEND ? "esrgan-blend" : "esrgan";
+    delete o.Model;
+    if (f.model === "esrgan-blend") delete o.Blend;
+  }
   if (profile === "anime") {
     const level = (Object.keys(noise) as (keyof typeof noise)[]).find((k) => noise[k] === o.Noise);
     if (level) {
@@ -125,8 +156,14 @@ export function formFromOptions(options: Record<string, unknown>, fallback: Prof
       f.native = "off";
       delete o.NativeHeight;
     }
-  } else if (usesTopaz(profile) && typeof o.TopazFilter === "string") {
-    f.topazFilter = take("TopazFilter") as string;
+  } else if (usesTopaz(profile)) {
+    const model = typeof o.TopazModel === "string" ? o.TopazModel.toLowerCase() : "";
+    // Proteus is CG's own default, so there it stays in Advanced
+    if (model === "iris" || (model === "proteus" && profile === "anime-topaz")) {
+      f.topazModel = model;
+      delete o.TopazModel;
+    }
+    if (typeof o.TopazFilter === "string") f.topazFilter = take("TopazFilter") as string;
   }
   if (o.SvtParams === withoutGrain(profile === "live" ? LIVE_SVT_PARAMS : DEFAULT_SVT_PARAMS)) {
     f.filmGrain = false;
@@ -148,6 +185,10 @@ export function formFromOptions(options: Record<string, unknown>, fallback: Prof
   if (o.DropLossless === true) {
     f.dropLossless = true;
     delete o.DropLossless;
+  }
+  if (o.KeepAudioTitles === true) {
+    f.keepAudioTitles = true;
+    delete o.KeepAudioTitles;
   }
   if (o.Vmaf === true) {
     f.vmaf = true;
@@ -179,11 +220,16 @@ export function buildOptions(f: AddForm): Record<string, unknown> {
   if (!video) {
     // nothing else about the video
   } else if (f.profile === "anime") {
-    if (f.denoise !== "auto") o.Noise = noise[f.denoise];
+    if (f.model !== "cugan") o.Model = "esrgan";
+    if (f.model === "esrgan-blend") o.Blend = SD_BLEND;
+    // Denoise is Real-CUGAN's own setting
+    if (f.model === "cugan" && f.denoise !== "auto") o.Noise = noise[f.denoise];
     if (f.native === "off") o.NativeHeight = 0;
-  } else if (usesTopaz(f.profile) && f.topazFilter.trim()) {
-    o.TopazFilter = f.topazFilter.trim();
+  } else if (usesTopaz(f.profile)) {
+    if (f.topazModel === "iris" || (f.topazModel === "proteus" && f.profile === "anime-topaz")) o.TopazModel = f.topazModel;
+    if (f.topazFilter.trim()) o.TopazFilter = f.topazFilter.trim();
   }
+  if (video && upscales(f.profile) && f.height !== "auto") o.Height = Number(f.height);
   if (video && !f.filmGrain) o.SvtParams = withoutGrain(f.profile === "live" ? LIVE_SVT_PARAMS : DEFAULT_SVT_PARAMS);
   if (f.defaultAudio.trim()) o.DefaultAudioLanguage = f.defaultAudio.trim().toLowerCase();
   if (f.defaultSubtitles.trim()) o.DefaultSubtitleLanguage = f.defaultSubtitles.trim().toLowerCase();
@@ -192,6 +238,7 @@ export function buildOptions(f: AddForm): Record<string, unknown> {
   if (f.original === "delete") o.DeleteSource = true;
   if (f.original === "replace") o.ReplaceSource = true;
   if (f.dropLossless) o.DropLossless = true;
+  if (f.keepAudioTitles) o.KeepAudioTitles = true;
   if (video && f.vmaf) o.Vmaf = true;
   if (video && f.testClip) {
     o.Frames = 720;
