@@ -78,7 +78,7 @@ pub fn vpy_args(
         format!("deband={}", deband_on as u8).into(),
         format!("temporal={}", s.temporal as u8).into(),
         format!("temporal_strength={}", s.temporal_strength).into(),
-        format!("height={}", s.height).into(),
+        format!("height={}", s.target_height(p.src.height)).into(),
         format!("start={}", p.start).into(),
         format!("frames={}", s.frames).into(),
     ];
@@ -88,8 +88,15 @@ pub fn vpy_args(
     }
     // Only when the picture is fitted to the width: the arguments are part of the resume key,
     // so encodes that aren't affected keep resuming across versions
-    if p.upscale && p.route == crate::plan::Route::Upscale && p.out_h < s.height {
+    if p.upscale
+        && p.route == crate::plan::Route::Upscale
+        && p.out_h < s.target_height(p.src.height)
+    {
         pairs.push(format!("width={}", p.out_w).into());
+    }
+    // Only when on, so encodes without it keep their resume key
+    if s.blend > 0.0 && !topaz && p.upscale {
+        pairs.push(format!("blend={}", fmt_inv(s.blend, 4)).into());
     }
     if b.model == Model::Onnx && !topaz {
         pairs.push(joined("onnx=", b.onnx.as_deref().unwrap_or(Path::new(""))));

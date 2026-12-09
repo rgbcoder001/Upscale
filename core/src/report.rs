@@ -88,6 +88,14 @@ fn file_lines_into(b: &Batch, p: &FilePlan, lines: &mut Vec<String>) {
             ));
             lines.push(format!("  Crop:      {}", p.crop_label()));
             lines.push(format!("  IVTC:      {}  [{}]", p.ivtc_mode, p.ivtc_note));
+            if p.upscale && s.auto_pick && s.picked.is_some() {
+                let name = match s.picked {
+                    Some(crate::settings::Pick::Esrgan) => b.model_label.clone(),
+                    Some(crate::settings::Pick::Iris) => "Topaz Iris".into(),
+                    _ => "the profile's upscaler".into(),
+                };
+                lines.push(format!("  Picked:    {name}  [{}]", s.pick_note));
+            }
             if !p.upscale {
                 lines.push("  Upscale:   none".into());
                 let mut out = format!("  Output:    {}x{}", p.out_w, p.out_h);

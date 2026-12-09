@@ -6,7 +6,9 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde::Serialize;
 
-use crate::lang::{audio_format_label, audio_track_name, channel_label, iso_lang, language_name};
+use crate::lang::{
+    audio_format_label, audio_track_name, channel_label, iso_lang, language_name, with_source_title,
+};
 use crate::probe::{AudioStream, MkvTrack};
 
 static SIGNS_SONGS: LazyLock<Regex> =
@@ -128,6 +130,23 @@ impl TrackPlan {
             .collect();
         self.keep_audio.retain(|id| !dropped.contains(id));
         self.lossless_dropped = dropped;
+    }
+    /// KeepAudioTitles: every audio name, the DD+ companions' too, keeps what its source
+    /// title adds to `Language - Format Channels`, so dubs in one language stay apart.
+    pub fn keep_audio_titles(&mut self) {
+        for t in &mut self.audio_tracks {
+            if let Some(n) = &t.new_name {
+                t.new_name = Some(with_source_title(n, t.track_name.as_deref()));
+            }
+        }
+        for e in &mut self.eac3 {
+            let title = self
+                .audio_tracks
+                .iter()
+                .find(|t| t.id == e.stream_index)
+                .and_then(|t| t.track_name.as_deref());
+            e.name = with_source_title(&e.name, title);
+        }
     }
     pub fn kept_subs(&self) -> impl Iterator<Item = &Track> {
         self.sub_tracks

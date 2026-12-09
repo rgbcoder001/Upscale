@@ -20,6 +20,11 @@ almost exactly, so the reconstruction error shows a sharp dip at that height. A 
 recommended when the dip clearly stands out from every other height (measured against each
 height's immediate neighbours, which cancels grain/compression noise) AND most frames agree.
 
+Tape (--tape): analog tape masters (VHS, broadcast tape) have busy chroma: colour bleed and dot
+crawl give the colour planes edges of their own. "chroma" is the mean chroma (U) edge strength
+over the luma's. Upscale's AutoPick sends tape sources to Topaz Iris instead of Real-ESRGAN,
+which keeps the dot crawl. (Luma edge width was tried too: film grain on DVDs inflates it.)
+
 Noise: median of the residual (frame minus its 3x3 median) measured only in flat areas, where
 line art can't inflate it. Reported in 8-bit code values.
 """
@@ -38,6 +43,8 @@ from vapoursynth import core
 NOISE_LOW = 0.8          # below: no denoise
 NOISE_HIGH = 1.6         # above: strong denoise
 PROMINENCE_MIN = 0.06    # native dip must beat the next-best height's score by this much (true 1080p tests ~0.03)
+TAPE_CHROMA = 0.52       # tape above this (tested 2026-12-08: a tape-mastered show 0.58-0.75 over
+                         # 4 episodes; 33 DVD, web and fan-encode sources 0.17-0.44)
 AGREE_MIN = 0.6          # share of sampled frames whose own dip lands on the same height
 EDGE_CROP = 16           # ignore borders, where descaling is least accurate
 
@@ -180,6 +187,24 @@ def analyze_native(samples):
     )
 
 
+def analyze_tape(clip, frames):
+    """Chroma edge strength over luma's on `frames` of the full-colour clip (see the module notes)."""
+    sel = core.std.Splice([clip[p] for p in frames])
+    y = core.resize.Point(core.std.ShufflePlanes(sel, 0, vs.GRAY), format=vs.GRAYS)
+    u = core.resize.Point(core.std.ShufflePlanes(sel, 1, vs.GRAY), format=vs.GRAYS)
+    ys = core.std.PlaneStats(core.std.Sobel(y))
+    us = core.std.PlaneStats(core.std.Sobel(u))
+    ratios = [
+        fu.props["PlaneStatsAverage"] / fy.props["PlaneStatsAverage"]
+        for fy, fu in zip(ys.frames(), us.frames())
+        if fy.props["PlaneStatsAverage"] > 0.002  # skip near-blank frames
+    ]
+    if not ratios:
+        return dict(chroma=None, tape=False)
+    chroma = statistics.median(ratios)
+    return dict(chroma=round(chroma, 3), tape=chroma > TAPE_CHROMA)
+
+
 def analyze_noise(samples):
     med = core.std.Median(samples)
     resid = core.std.Expr([samples, med], "x y - abs")
@@ -204,6 +229,7 @@ def main():
     ap.add_argument("--src", required=True)
     ap.add_argument("--native", action="store_true")
     ap.add_argument("--noise", action="store_true")
+    ap.add_argument("--tape", action="store_true")
     ap.add_argument("--ivtc", default="off")
     ap.add_argument("--field", default="tff")
     ap.add_argument("--frames", type=int, default=5)
@@ -232,6 +258,8 @@ def main():
     samples = core.std.Splice([luma[p] for p in picks])
 
     result = {"samples": picks}
+    if args.tape:
+        result["tape"] = analyze_tape(clip, candidates)
     if args.noise:
         result["noise"] = analyze_noise(samples)
     if args.native:

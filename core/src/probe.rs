@@ -54,6 +54,10 @@ pub struct SourceInfo {
     pub cll: Option<Cll>,
     pub dv_profile: Option<i64>,
     pub hdr10_plus: bool,
+    /// The video stream's bitrate (its own `bit_rate`, else mkvmerge's `BPS` tag).
+    pub video_bit_rate: Option<u64>,
+    /// The whole file's bitrate.
+    pub format_bit_rate: Option<u64>,
 }
 
 /// One mkvmerge track.
@@ -180,7 +184,18 @@ pub fn parse_source_info(streams_json: &str, frame_json: &str) -> Result<SourceI
     });
 
     let format = get(&probe, "format").unwrap_or(&null);
+    let bits = |v: Option<String>| {
+        v.and_then(|b| b.trim().parse::<u64>().ok())
+            .filter(|b| *b > 0)
+    };
+    let tags = get(stream, "tags").unwrap_or(&null);
+    let video_bit_rate = bits(get_str(stream, "bit_rate"))
+        .or_else(|| bits(get_str(tags, "BPS")))
+        .or_else(|| bits(get_str(tags, "BPS-eng")));
+    let format_bit_rate = bits(get_str(format, "bit_rate"));
     Ok(SourceInfo {
+        video_bit_rate,
+        format_bit_rate,
         codec: get_str(stream, "codec_name").unwrap_or_default(),
         width: get_int(stream, "width").max(0) as u32,
         height: get_int(stream, "height").max(0) as u32,
@@ -393,6 +408,29 @@ mod tests {
         assert!((s.duration - 3056.054).abs() < 1e-6);
         assert_eq!(s.matrix, None);
         assert!(s.mdm.is_none() && s.cll.is_none() && s.dv_profile.is_none() && !s.hdr10_plus);
+    }
+
+    #[test]
+    fn bitrates() {
+        let s = parse_source_info(
+            r#"{"streams":[{"codec_name":"h264","width":708,"height":480,"tags":{"BPS":"19201233"}}],
+                "format":{"duration":"10.0","bit_rate":"22571840"}}"#,
+            "{}",
+        )
+        .unwrap();
+        assert_eq!(
+            (s.video_bit_rate, s.format_bit_rate),
+            (Some(19_201_233), Some(22_571_840))
+        );
+        let s = parse_source_info(
+            r#"{"streams":[{"codec_name":"av1","bit_rate":"N/A"}],"format":{"bit_rate":"3173864"}}"#,
+            "{}",
+        )
+        .unwrap();
+        assert_eq!(
+            (s.video_bit_rate, s.format_bit_rate),
+            (None, Some(3_173_864))
+        );
     }
 
     #[test]

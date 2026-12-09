@@ -10,6 +10,7 @@ use crate::analyze::{MediaAnalyzer, resolve_analysis};
 use crate::files::{VideoFile, list_videos};
 use crate::gpu::GpuChoice;
 use crate::log::Log;
+use crate::pick;
 use crate::plan::{FilePlan, Route, plan_file};
 use crate::probe::{probe_audio, probe_source, probe_tracks};
 use crate::process::Runner;
@@ -103,9 +104,22 @@ fn resolve_model(
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
-        return Ok((model, Some(path), label));
+        return Ok((model, Some(path), with_blend(label, s.blend)));
     }
-    Ok((model, onnx, "Real-CUGAN".into()))
+    let label = match model {
+        Model::Esrgan => "Real-ESRGAN AnimeVideo v3",
+        _ => "Real-CUGAN",
+    };
+    Ok((model, onnx, with_blend(label.into(), s.blend)))
+}
+
+/// `Real-ESRGAN AnimeVideo v3 + 30% waifu2x` when Blend is on.
+fn with_blend(label: String, blend: f64) -> String {
+    if blend > 0.0 {
+        format!("{label} + {}% waifu2x", (blend * 100.0).round())
+    } else {
+        label
+    }
 }
 
 /// Files probed at the same time (three short tool runs each).
@@ -194,6 +208,82 @@ pub fn plans_independently(r: &Resolved) -> bool {
     s.use_topaz() || !s.upscales() || s.analysis != Analysis::Auto
 }
 
+/// `AutoPick`: when the settings want an upscaler picked for this show and `options` don't hold
+/// one yet, looks at a couple of `videos` ([`pick::sample_indices`]) and returns `options` with
+/// `Picked` and `PickNote` added. Otherwise `options` as they are.
+pub fn with_pick(
+    input: &Path,
+    videos: &[VideoFile],
+    options: &Map<String, Value>,
+    runner: &dyn Runner,
+    tools: &ProbeTools,
+    log: &dyn Log,
+) -> Result<Map<String, Value>> {
+    let r = resolve_settings(input, options)?;
+    if !r.settings.needs_pick() {
+        return Ok(options.clone());
+    }
+    let files: Vec<&Path> = pick::sample_indices(videos.len())
+        .into_iter()
+        .map(|i| videos[i].path.as_path())
+        .collect();
+    let samples: Vec<_> = files
+        .iter()
+        .filter_map(|f| probe_source(runner, &tools.ffprobe, f).ok())
+        .collect();
+    // vs-mlrt (Real-ESRGAN) has Windows builds only
+    let (mut picked, mut why) = pick::pick(&samples, cfg!(windows));
+    // A clean-looking SD show can still be a tape master: a look at its colour picture
+    if picked != settings::Pick::Iris && pick::is_sd(&samples) {
+        let tape: Vec<pick::Tape> = files
+            .iter()
+            .filter_map(|f| tape_measure(runner, tools, f, log))
+            .collect();
+        if let Some(reason) = pick::tape_reason(&tape) {
+            (picked, why) = (settings::Pick::Iris, reason);
+        }
+    }
+    log.info(&format!(
+        "AutoPick: {} from {} file(s): {why}",
+        picked.as_str(),
+        samples.len()
+    ));
+    let mut o = options.clone();
+    o.insert("Picked".into(), picked.as_str().into());
+    o.insert("PickNote".into(), why.into());
+    Ok(o)
+}
+
+/// `analyze.py --tape` on one file: `None` (with a warning) when it can't run.
+fn tape_measure(
+    runner: &dyn Runner,
+    tools: &ProbeTools,
+    file: &Path,
+    log: &dyn Log,
+) -> Option<pick::Tape> {
+    let script = find_scripts_dir().map(|d| d.join("analyze.py"))?;
+    let python = tools.python.as_ref()?;
+    let args: Vec<std::ffi::OsString> =
+        vec![script.into(), "--src".into(), file.into(), "--tape".into()];
+    let out = runner.output(python, &args).ok();
+    let tape = out.as_ref().and_then(|o| {
+        let line = o.stdout.lines().rfind(|l| !l.trim().is_empty())?;
+        let v: Value = serde_json::from_str(line).ok()?;
+        let t = v.get("tape")?;
+        Some(pick::Tape {
+            chroma: t.get("chroma")?.as_f64()?,
+            tape: t.get("tape")?.as_bool()?,
+        })
+    });
+    if tape.is_none() {
+        log.warn(&format!(
+            "AutoPick: couldn't check {} for a tape master; judged by its bitrate",
+            file.display()
+        ));
+    }
+    tape
+}
+
 /// Plans `videos` together (season consensus spans them). `input` is the folder or file the
 /// settings files are looked up from. `tools` come from `tools::set::ensure_probe`.
 #[allow(clippy::too_many_arguments)]
@@ -209,6 +299,7 @@ pub fn prepare_files(
 ) -> Result<Batch> {
     let input = std::path::absolute(input)?;
     let dir = settings::settings_dir(&input);
+    let options = &with_pick(&input, &videos, options, runner, tools, log)?;
     let resolved = resolve_settings(&input, options)?;
     for w in &resolved.warnings {
         log.warn(w);
@@ -306,6 +397,9 @@ pub fn prepare_files(
             );
             if s.drop_lossless {
                 tp.drop_lossless();
+            }
+            if s.keep_audio_titles {
+                tp.keep_audio_titles();
             }
             p.tracks = Some(tp);
         }

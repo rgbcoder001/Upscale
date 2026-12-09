@@ -462,8 +462,19 @@ fn execute(
     let gpu = pick_gpu(&list_gpus(&runner));
     log.info(&gpu.log_line());
     let input = std::path::absolute(path)?;
-    let settings = resolve(options, &find_settings_files(&settings_dir(&input)))?.settings;
     let installer = installer(&runner, &log, tools_dir_or_default(tools_dir)?, false);
+    // AutoPick first: the show's upscaler decides which tools are needed
+    let options = &if resolve(options, &find_settings_files(&settings_dir(&input)))?
+        .settings
+        .needs_pick()
+    {
+        let probe = tools::set::ensure_probe(&installer)?;
+        let videos = upscale_core::files::list_videos(&input)?;
+        batch::with_pick(&input, &videos, options, &runner, &probe, &log)?
+    } else {
+        options.clone()
+    };
+    let settings = resolve(options, &find_settings_files(&settings_dir(&input)))?.settings;
     let mut toolset = tools::set::ensure(
         &installer,
         Needs {

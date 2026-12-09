@@ -14,6 +14,7 @@ import {
   LOSSLESS_LABELS,
   ORIGINAL_LABELS,
   usesTopaz,
+  upscales,
 } from "./options";
 import { type EditTarget, useQueue } from "./store";
 
@@ -191,6 +192,11 @@ export function AddSheet({ paths, defaults, edit }: { paths: string[]; defaults:
             </select>
           </Field>
         </div>
+        <div className="mt-3">
+          <Check checked={form.keepAudioTitles} onChange={(v) => set("keepAudioTitles", v)} help={ADD_HELP.keepAudioTitles}>
+            Keep the source's audio titles (which dub, which score)
+          </Check>
+        </div>
 
         <button
           type="button"
@@ -210,16 +216,34 @@ export function AddSheet({ paths, defaults, edit }: { paths: string[]; defaults:
                 <Field label="Preset" help={ADD_HELP.preset} hint="Default 5">
                   <input className={input} inputMode="numeric" value={form.preset} onChange={(e) => set("preset", e.target.value)} />
                 </Field>
+                {upscales(form.profile) && (
+                  <Field label="Output size" help={ADD_HELP.height}>
+                    <select className={input} value={form.height} onChange={(e) => set("height", e.target.value as AddForm["height"])}>
+                      <option value="auto">Auto (1080p for SD and 720p, else 4K)</option>
+                      <option value="2160">4K (2160p)</option>
+                      <option value="1080">1080p</option>
+                    </select>
+                  </Field>
+                )}
                 {form.profile === "anime" ? (
                   <>
-                    <Field label="Denoise" help={ADD_HELP.denoise}>
-                      <select className={input} value={form.denoise} onChange={(e) => set("denoise", e.target.value as AddForm["denoise"])}>
-                        <option value="auto">Auto</option>
-                        <option value="none">None</option>
-                        <option value="light">Light</option>
-                        <option value="strong">Strong</option>
+                    <Field label="Model" help={ADD_HELP.model}>
+                      <select className={input} value={form.model} onChange={(e) => set("model", e.target.value as AddForm["model"])}>
+                        <option value="cugan">Real-CUGAN</option>
+                        <option value="esrgan">Real-ESRGAN</option>
+                        <option value="esrgan-blend">Real-ESRGAN + waifu2x (grainy SD/DVD)</option>
                       </select>
                     </Field>
+                    {form.model === "cugan" && (
+                      <Field label="Denoise" help={ADD_HELP.denoise}>
+                        <select className={input} value={form.denoise} onChange={(e) => set("denoise", e.target.value as AddForm["denoise"])}>
+                          <option value="auto">Auto</option>
+                          <option value="none">None</option>
+                          <option value="light">Light</option>
+                          <option value="strong">Strong</option>
+                        </select>
+                      </Field>
+                    )}
                     <Field label="Native resolution" help={ADD_HELP.native}>
                       <select className={input} value={form.native} onChange={(e) => set("native", e.target.value as AddForm["native"])}>
                         <option value="auto">Auto</option>
@@ -228,11 +252,26 @@ export function AddSheet({ paths, defaults, edit }: { paths: string[]; defaults:
                     </Field>
                   </>
                 ) : usesTopaz(form.profile) ? (
+                  <>
+                  <Field label="Upscaler" help={form.profile === "anime-topaz" ? ADD_HELP.autoPick : ADD_HELP.topazModel}>
+                    <select className={input} value={form.topazModel} onChange={(e) => set("topazModel", e.target.value as AddForm["topazModel"])}>
+                      {form.profile === "anime-topaz" ? (
+                        <>
+                          <option value="auto">Auto (picked per show)</option>
+                          <option value="proteus">Topaz Proteus (clean sources)</option>
+                        </>
+                      ) : (
+                        <option value="auto">Topaz Proteus</option>
+                      )}
+                      <option value="iris">Topaz Iris (noisy, VHS or low-quality SD)</option>
+                    </select>
+                  </Field>
                   <div className="col-span-2">
-                    <Field label="Topaz tvai_up settings" help={ADD_HELP.topaz} hint="Blank = the default preset (Proteus 4)">
+                    <Field label="Topaz tvai_up settings" help={ADD_HELP.topaz} hint="Blank = the Topaz model's preset">
                       <input className={input} value={form.topazFilter} onChange={(e) => set("topazFilter", e.target.value)} />
                     </Field>
                   </div>
+                  </>
                 ) : null}
               </>
             )}

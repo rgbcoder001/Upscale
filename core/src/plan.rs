@@ -168,6 +168,7 @@ pub fn plan_file(
 ) -> FilePlan {
     let s = &r.settings;
     let use_topaz = s.use_topaz();
+    let target_h = s.target_height(src.height);
     let (frames, duration) = (s.frames as f64, src.duration);
     let middle = |fps: f64| round_even((duration * fps / 2.0 - frames / 2.0).max(0.0));
 
@@ -203,7 +204,7 @@ pub fn plan_file(
         }
         .into(),
         out_w: 0,
-        out_h: s.height,
+        out_h: target_h,
         start: s.start,
         tracks: None,
         src,
@@ -221,8 +222,8 @@ pub fn plan_file(
         p.note = format!("{}p {}", src.height, src.codec);
         return p;
     }
-    let hdr_below = is_hdr(src) && src.height < s.height;
-    if src.height >= s.height || s.handbrake_always() || hdr_below {
+    let hdr_below = is_hdr(src) && src.height < target_h;
+    if src.height >= target_h || s.handbrake_always() || hdr_below {
         let mut label = video_color(src, true).label.to_string();
         if let Some(dv) = src.dv_profile {
             label.push_str(&format!(" + Dolby Vision {dv}"));
@@ -318,7 +319,7 @@ pub fn plan_file(
         p.out_w = cw as u32;
         p.out_h = ch;
     } else if ch > 0 {
-        (p.out_w, p.out_h) = upscale_size(cw * sar, ch, s.height);
+        (p.out_w, p.out_h) = upscale_size(cw * sar, ch, target_h);
     }
 
     // After decimation there are 4 frames for every 5 in the source
@@ -559,6 +560,28 @@ mod tests {
     }
 
     #[test]
+    fn output_height_is_1080p_for_sd_and_720p_unless_set() {
+        let plan = |opts: Value, w: u32, h: u32| {
+            let r = resolved(opts);
+            let p = plan_file(
+                &r,
+                Model::Cugan,
+                file(),
+                src(w, h, "h264", 23.976),
+                &Fixed(None, None),
+            );
+            (p.out_w, p.out_h)
+        };
+        assert_eq!(plan(json!({}), 640, 480), (1440, 1080));
+        assert_eq!(plan(json!({}), 1280, 720), (1920, 1080));
+        // 1080p sources still go to 4K
+        assert_eq!(plan(json!({}), 1920, 1080), (3840, 2160));
+        // Height set (by a job option or a settings file) wins at every size
+        assert_eq!(plan(json!({ "Height": 2160 }), 1280, 720), (3840, 2160));
+        assert_eq!(plan(json!({ "Height": 1440 }), 640, 480), (1920, 1440));
+    }
+
+    #[test]
     fn dvd_anamorphic_telecine() {
         let mut dvd = src(720, 480, "mpeg2video", 30000.0 / 1001.0);
         dvd.sar = Some("32:27".into());
@@ -584,8 +607,8 @@ mod tests {
             p.ivtc_note,
             "flagged progressive; idet TFF 10, BFF 300, progressive 90"
         );
-        // 704 * 32/27 * 2160 / 480 = 3754.67 -> /2 = 1877.33 -> 1877 * 2
-        assert_eq!(p.out_w, 3754);
+        // SD goes to 1080p unless Height is set: 704 * 32/27 * 1080 / 480 = 1877.33 -> 1878 (even)
+        assert_eq!((p.out_w, p.out_h), (1878, 1080));
         assert_eq!(p.crop_label(), "pillarbox L8 R8 T0 B0 -> 704x480");
         assert_eq!(p.crop_arg(), "8,8,0,0");
         // middle of 1440 s at 29.97 * 0.8 fps, minus half the clip

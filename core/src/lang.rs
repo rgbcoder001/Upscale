@@ -170,9 +170,66 @@ pub fn audio_track_name(
     name
 }
 
+/// Format and channel words a source title repeats from the standard name.
+static FORMAT_WORDS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)(?:^|[^\w.])(?:\d\.\d|mono|stereo|flac|lpcm|pcm|truehd|atmos|dts(?:-hd)?(?: ma)?|e-?ac-?3|dd\+?|aac|opus)(?:$|[^\w.+])")
+        .expect("valid regex")
+});
+
+/// KeepAudioTitles: `English - DD+ 2.0` plus what the source title adds, e.g. `1999 2.0
+/// Original FUNi Dub [iKaos]` gives `English - DD+ 2.0 - 1999 Original FUNi Dub [iKaos]`. A
+/// title with nothing left after the format words leaves the name as it is.
+pub fn with_source_title(name: &str, title: Option<&str>) -> String {
+    let Some(title) = title else {
+        return name.to_string();
+    };
+    // The regex eats one separator on each side; run twice for adjacent words ("5.1 FLAC")
+    let mut rest = title.to_string();
+    for _ in 0..2 {
+        rest = FORMAT_WORDS.replace_all(&rest, " ").into_owned();
+    }
+    let rest = rest.replace("()", "");
+    let rest = rest.split_whitespace().collect::<Vec<_>>().join(" ");
+    let rest = rest.trim_matches(|c: char| " -_|,".contains(c));
+    if rest.is_empty() {
+        return name.to_string();
+    }
+    let base = name.strip_suffix(" (Commentary)").unwrap_or(name);
+    format!("{base} - {rest}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn source_titles() {
+        let n = "English - DD+ 2.0";
+        let t = |title| with_source_title(n, Some(title));
+        assert_eq!(
+            t("1999 2.0 Original FUNi Dub [iKaos]"),
+            "English - DD+ 2.0 - 1999 Original FUNi Dub [iKaos]"
+        );
+        assert_eq!(
+            t("2013 5.1 FUNi SS Remastered Dub (Kikuchi Score) [Deli]"),
+            "English - DD+ 2.0 - 2013 FUNi SS Remastered Dub (Kikuchi Score) [Deli]"
+        );
+        assert_eq!(
+            with_source_title("Japanese - FLAC 1.0", Some("1989 Mono Broadcast Audio")),
+            "Japanese - FLAC 1.0 - 1989 Broadcast Audio"
+        );
+        assert_eq!(t("Stereo"), n);
+        assert_eq!(t("5.1 FLAC"), n);
+        assert_eq!(t("DD+ 2.0 (Stereo)"), n);
+        assert_eq!(
+            with_source_title(
+                "English - DD 2.0 (Commentary)",
+                Some("Director's Commentary")
+            ),
+            "English - DD 2.0 - Director's Commentary"
+        );
+        assert_eq!(with_source_title(n, None), n);
+    }
 
     #[test]
     fn iso_normalisation() {

@@ -2,6 +2,35 @@
 
 Every Upscale release, newest first. Each section is the release's notes from `.github/release-notes/`, as shown on GitHub and in the app's update banner.
 
+## v0.13.0
+
+**Better upscales for SD cartoons and anime, picked for you per show.** Upscale now checks two episodes of each show and chooses the upscaler that suits its source: Real-ESRGAN + waifu2x for clean DVDs, Topaz Iris for web rips, low-bitrate encodes and tape masters. SD and 720p sources go to 1080p.
+
+**Windows: ready.** **macOS (Apple Silicon): ready.** On macOS, Auto chooses between the Topaz models (Real-ESRGAN needs vs-mlrt, which is Windows only).
+
+The tests behind these choices are written up in [docs/research/sd-upscaler-selection.md](https://github.com/rgbcoder001/Upscale/blob/main/docs/research/sd-upscaler-selection.md).
+
+#### Auto upscaler per show (Anime (Topaz) profile)
+
+- **One upscaler per show.** Before a season (or a single file) is planned, two of its episodes are checked, a third and two thirds of the way in. Every episode of the show then uses the same upscaler, and the choice is kept if the app restarts.
+- **Clean SD (DVDs and good encodes): Real-ESRGAN + 30% waifu2x.** Sharp, keeps the line colour and some grain.
+- **Poor SD: Topaz Iris.** Low bitrate for the codec, a very small picture, or a tape master (found by its colour detail: dot crawl and colour bleed). Real-ESRGAN turns these sources' blur into heavy outlines; Iris cleans them.
+- **720p and up:** the profile's Topaz Proteus, as before.
+- **The plan says what was picked and why**, e.g. `Picked: Topaz Iris [tape-sourced picture …]`.
+- **To choose yourself**, use the Add sheet's new **Upscaler** menu: Auto, Topaz Proteus or Topaz Iris. Auto's known misses in the tests: a soft DVD and a 720p VHS transfer, both better with Iris.
+
+#### 1080p for small sources
+
+- **SD and 720p sources now go to 1080p** unless you set Output size. On a 4K TV, 4K upscales of these looked the same as 1080p, but took about 3.5 times as long and 2.5 times the space.
+- Output size has a new **Auto** choice (the default). 2160p and 1080p still apply to every source when chosen.
+
+#### Fixes
+
+- **4× models no longer run a second, wasted pass** on SD sources going to 2160p (about 25% faster).
+- **10-bit telecined sources** (e.g. some AV1 DVD encodes) no longer fail inverse telecine.
+- **Pictures whose size isn't a multiple of 4** (e.g. 708×470) no longer crash Real-CUGAN and waifu2x.
+- **Audio track names can keep the source's own title**, so two English dubs stay tellable apart (`KeepAudioTitles`).
+
 ## v0.12.0
 
 **Seasons are grouped in the queue.** Episodes of a show are kept together in episode order under a header you can fold, and a whole season moves as one: with its buttons or by dragging its header.

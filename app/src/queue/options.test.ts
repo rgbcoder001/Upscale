@@ -10,6 +10,11 @@ describe("editing a job's options", () => {
       { Content: "anime-av1", SvtParams: withoutGrain(DEFAULT_SVT_PARAMS), ResumableEncoding: false, ReplaceSource: true },
       { Content: "live", SvtParams: withoutGrain(LIVE_SVT_PARAMS), DeleteSource: true, Vmaf: true },
       { Content: "anime-topaz", Frames: 720, Start: -1 },
+      { Content: "anime-topaz", TopazModel: "iris", Height: 1080 },
+      { Content: "cg", TopazModel: "iris", TopazFilter: "model=iris-3:scale=0" },
+      { Content: "anime-topaz", TopazModel: "proteus" },
+      // Proteus is CG's default: no field for it there
+      { Content: "cg", TopazModel: "proteus" },
       { Content: "live", TracksOnly: true, ReplaceSource: true, DefaultSubtitleLanguage: "eng" },
       { Content: "live", TracksOnly: true, DropLossless: true },
       { Content: "anime-topaz", TracksOnly: true, RebuildDdPlus: true },
@@ -42,5 +47,26 @@ describe("editing a job's options", () => {
     const f = formFromOptions(rip, "anime-topaz");
     expect(f).toMatchObject({ original: "keep", advanced: "", crf: "15" });
     expect(buildOptions(f)).toEqual({ Content: "anime-topaz", Crf: 15 });
+  });
+
+  it("round-trips the SD anime choices: model, blend, output size, audio titles", () => {
+    const sd = { Content: "anime", Model: "esrgan", Blend: 0.3, Height: 1080, KeepAudioTitles: true };
+    const f = formFromOptions(sd, "anime-topaz");
+    expect(f).toMatchObject({ model: "esrgan-blend", height: "1080", keepAudioTitles: true, advanced: "" });
+    expect(buildOptions(f)).toEqual(sd);
+    // Plain ESRGAN, and Real-CUGAN's denoise only goes with Real-CUGAN
+    expect(buildOptions({ ...f, model: "esrgan" })).toEqual({ Content: "anime", Model: "esrgan", Height: 1080, KeepAudioTitles: true });
+    expect(buildOptions({ ...f, model: "esrgan", denoise: "strong" })).not.toHaveProperty("Noise");
+    // An unusual blend stays in Advanced
+    expect(formFromOptions({ Content: "anime", Model: "esrgan", Blend: 0.5 }, "anime")).toMatchObject({ model: "esrgan", advanced: '{"Blend":0.5}' });
+    // Auto output size is the default and sets nothing; 4K can be chosen for any source
+    expect(formFromOptions({ Content: "anime" }, "anime").height).toBe("auto");
+    expect(buildOptions({ ...f, height: "auto" })).not.toHaveProperty("Height");
+    expect(buildOptions(formFromOptions({ Content: "anime", Height: 2160 }, "anime"))).toEqual({ Content: "anime", Height: 2160 });
+    // The engine's per-show pick is dropped when a job is edited, so the show is looked at again
+    expect(buildOptions(formFromOptions({ Content: "anime-topaz", Picked: "iris", PickNote: "low bitrate" }, "anime"))).toEqual({ Content: "anime-topaz" });
+    expect(formFromOptions({ Content: "anime-topaz" }, "anime").topazModel).toBe("auto");
+    // No output size for encode-only profiles
+    expect(buildOptions({ ...formFromOptions({ Content: "anime-av1" }, "anime"), height: "1080" })).not.toHaveProperty("Height");
   });
 });
