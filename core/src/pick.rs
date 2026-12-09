@@ -1,7 +1,7 @@
 //! `AutoPick`: one upscaler per show (a season folder or a movie), picked from what ffprobe
-//! says about a couple of its files. Tested on 2026-12-08 against DVD anime (DBZ), cartoon DVDs
-//! (Double Dragon, Riddick: Dark Fury), web and VHS rips (TMNT 1987, Mortal Kombat: The
-//! Journey Begins) and old AMVs:
+//! says about a couple of its files. Tested on 2026-12-08 against DVD anime, cartoon DVDs, web and
+//! VHS rips and old AMVs (see `docs/research/sd-upscaler-selection.md`; show names there and here
+//! are made up):
 //!
 //! - **Clean SD** (a DVD or a good encode of one): Real-ESRGAN + 30% waifu2x. Sharp, keeps the
 //!   line colours and some grain.
@@ -9,12 +9,12 @@
 //!   turns the blur and blocking of these into thick dark outlines with halos; Iris cleans them.
 //! - **Above SD (720p and up)**: the profile's own upscaler. Good 720p encodes use as few bits per
 //!   pixel as poor SD ones (0.05–0.16 across the library scan), so bitrate can't tell them apart.
-//! - **Tape masters** at DVD bitrate (Mortal Kombat: Defenders of the Realm): nothing ffprobe
+//! - **Tape masters** at DVD bitrate (Arena Legends): nothing ffprobe
 //!   reports gives them away, so a clean-looking SD show also gets `analyze.py --tape`, which
 //!   measures colour detail (dot crawl and colour bleed). Tape-sourced shows go to Iris;
 //!   Real-ESRGAN keeps their dot crawl.
 //!
-//! Known miss: a soft DVD (Baki the Grappler, 0.39 bits per pixel, not tape) gets Real-ESRGAN,
+//! Known miss: a soft DVD (Iron Brawler, 0.39 bits per pixel, not tape) gets Real-ESRGAN,
 //! which draws its lines too heavy where Iris stays faithful.
 
 use crate::probe::SourceInfo;
@@ -22,8 +22,8 @@ use crate::settings::Pick;
 
 /// Bits per pixel (in H.264 terms, see [`codec_factor`]) below which a source counts as low
 /// quality. Library tests (2026-12-08): Real-ESRGAN looked best on DVD rips at 0.36–2.4 and also
-/// on efficient fan encodes at 0.09–0.21 (TMNT 2003, One Pace, Pokémon, Tenchi), but drew heavy
-/// outlines on soft sources at 0.12–0.14 (TMNT 1987, an AMV). Bitrate can't separate those, and
+/// on efficient fan encodes at 0.09–0.21 (Sewer Squad 2003, Pirate Recut, Pocket Critters, Shrine Keeper), but drew heavy
+/// outlines on soft sources at 0.12–0.14 (Sewer Squad 1987, an AMV). Bitrate can't separate those, and
 /// Iris on a good source is only a little less crisp, so below this the safer Iris is used.
 pub const LOW_BPP: f64 = 0.27;
 /// Pictures shorter than this and narrower than [`SMALL_WIDTH`] are low quality at any bitrate
@@ -185,20 +185,20 @@ mod tests {
     }
 
     // The test library (2026-12-08), as ffprobe reported it
-    fn dbz() -> SourceInfo {
+    fn thunder_saga_z() -> SourceInfo {
         src("h264", 708, 480, 23.976, Some(19_201_233), None)
     }
-    fn double_dragon() -> SourceInfo {
+    fn twin_fist() -> SourceInfo {
         // AV1 in MKV: no stream bitrate, only the file's
         src("av1", 710, 480, 29.97, None, Some(3_173_864))
     }
-    fn riddick() -> SourceInfo {
+    fn night_hunter() -> SourceInfo {
         src("h264", 720, 480, 29.97, Some(4_204_900), None)
     }
-    fn tmnt87() -> SourceInfo {
+    fn sewer_squad_87() -> SourceInfo {
         src("h264", 640, 480, 23.976, Some(858_162), None)
     }
-    fn mk_journey() -> SourceInfo {
+    fn arena_movie() -> SourceInfo {
         src("h264", 1280, 720, 29.97, Some(1_458_847), None)
     }
     fn amv() -> SourceInfo {
@@ -210,7 +210,7 @@ mod tests {
 
     #[test]
     fn clean_dvds_get_esrgan() {
-        for s in [dbz(), double_dragon(), riddick()] {
+        for s in [thunder_saga_z(), twin_fist(), night_hunter()] {
             let (p, why) = pick(&[s.clone(), s], true);
             assert_eq!(p, Pick::Esrgan, "{why}");
             assert!(why.starts_with("clean source"), "{why}");
@@ -219,12 +219,16 @@ mod tests {
 
     #[test]
     fn poor_sources_get_iris() {
-        for s in [tmnt87(), amv(), amv_240p()] {
+        for s in [sewer_squad_87(), amv(), amv_240p()] {
             let (p, why) = pick(&[s], true);
             assert_eq!(p, Pick::Iris, "{why}");
         }
         assert!(pick(&[amv_240p()], true).1.contains("360x240 picture"));
-        assert!(pick(&[tmnt87()], true).1.contains("low bitrate (0.12"));
+        assert!(
+            pick(&[sewer_squad_87()], true)
+                .1
+                .contains("low bitrate (0.12")
+        );
     }
 
     #[test]
@@ -232,19 +236,22 @@ mod tests {
         let hd = src("hevc", 1912, 1072, 23.976, None, Some(1_680_000));
         assert_eq!(pick(&[hd], true).0, Pick::Profile);
         // 720p: bitrate can't tell a poor source (a VHS capture) from a good encode
-        assert_eq!(pick(&[mk_journey()], true).0, Pick::Profile);
+        assert_eq!(pick(&[arena_movie()], true).0, Pick::Profile);
         // A cropped widescreen DVD is full width: judged by its bitrate, not its height
-        let baki = src("hevc", 712, 358, 29.97, Some(2_000_000), None);
-        assert_eq!(pick(&[baki], true).0, Pick::Esrgan);
+        let iron_brawler = src("hevc", 712, 358, 29.97, Some(2_000_000), None);
+        assert_eq!(pick(&[iron_brawler], true).0, Pick::Esrgan);
         // Without vs-mlrt a clean show keeps Topaz; a poor one still gets Iris
-        assert_eq!(pick(&[dbz()], false).0, Pick::Profile);
-        assert_eq!(pick(&[tmnt87()], false).0, Pick::Iris);
+        assert_eq!(pick(&[thunder_saga_z()], false).0, Pick::Profile);
+        assert_eq!(pick(&[sewer_squad_87()], false).0, Pick::Iris);
         assert_eq!(pick(&[], true).0, Pick::Profile);
     }
 
     #[test]
     fn a_split_show_goes_to_iris() {
-        assert_eq!(pick(&[dbz(), tmnt87()], true).0, Pick::Iris);
+        assert_eq!(
+            pick(&[thunder_saga_z(), sewer_squad_87()], true).0,
+            Pick::Iris
+        );
     }
 
     #[test]
@@ -253,7 +260,7 @@ mod tests {
             chroma,
             tape: chroma > 0.52,
         };
-        // MK Defenders, and DBZ's grain (no tape)
+        // Arena Legends, and Thunder Saga Z's grain (no tape)
         assert!(
             tape_reason(&[t(0.65), t(0.68)])
                 .unwrap()
@@ -265,7 +272,7 @@ mod tests {
             "a tie goes to Iris"
         );
         assert_eq!(tape_reason(&[]), None);
-        assert!(is_sd(&[dbz()]) && !is_sd(&[mk_journey()]) && !is_sd(&[]));
+        assert!(is_sd(&[thunder_saga_z()]) && !is_sd(&[arena_movie()]) && !is_sd(&[]));
     }
 
     #[test]
