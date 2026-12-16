@@ -217,6 +217,7 @@ fn plan(job: &JobArgs, json: bool) -> Result<()> {
     let b: Batch = batch::prepare(
         &job.path,
         &job.options()?,
+        AppSettings::load().clean_sd_upscaler,
         &out_dir,
         &runner,
         &gpu,
@@ -470,7 +471,15 @@ fn execute(
     {
         let probe = tools::set::ensure_probe(&installer)?;
         let videos = upscale_core::files::list_videos(&input)?;
-        batch::with_pick(&input, &videos, options, &runner, &probe, &log)?
+        batch::with_pick(
+            &input,
+            &videos,
+            options,
+            AppSettings::load().clean_sd_upscaler,
+            &runner,
+            &probe,
+            &log,
+        )?
     } else {
         options.clone()
     };
@@ -510,6 +519,7 @@ fn execute(
     let b = batch::prepare(
         path,
         options,
+        AppSettings::load().clean_sd_upscaler,
         out_dir,
         &runner,
         &gpu,

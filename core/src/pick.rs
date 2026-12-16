@@ -4,7 +4,8 @@
 //! are made up):
 //!
 //! - **Clean SD** (a DVD or a good encode of one): Real-ESRGAN + 30% waifu2x. Sharp, keeps the
-//!   line colours and some grain.
+//!   line colours and some grain. `CleanSdUpscaler` = `proteus` gives these Topaz Proteus
+//!   instead: cleaner and softer, for those who prefer that look over faithfulness.
 //! - **Low-quality SD** (low bitrate for its codec, or a tiny picture): Topaz Iris. Real-ESRGAN
 //!   turns the blur and blocking of these into thick dark outlines with halos; Iris cleans them.
 //! - **Above SD (720p and up)**: the profile's own upscaler. Good 720p encodes use as few bits per
@@ -18,7 +19,7 @@
 //! which draws its lines too heavy where Iris stays faithful.
 
 use crate::probe::SourceInfo;
-use crate::settings::Pick;
+use crate::settings::{CleanSdUpscaler, Pick};
 
 /// Bits per pixel (in H.264 terms, see [`codec_factor`]) below which a source counts as low
 /// quality. Library tests (2026-12-08): Real-ESRGAN looked best on DVD rips at 0.36–2.4 and also
@@ -77,10 +78,10 @@ fn low_quality(s: &SourceInfo) -> Option<String> {
     }
 }
 
-/// The pick for a show from a few of its files, with the reason for the plan. `vs_mlrt` is
-/// whether Real-ESRGAN can run here (Windows); without it a clean show keeps the profile's
-/// upscaler.
-pub fn pick(samples: &[SourceInfo], vs_mlrt: bool) -> (Pick, String) {
+/// The pick for a show from a few of its files, with the reason for the plan. `clean` is what a
+/// clean SD show gets. `vs_mlrt` is whether Real-ESRGAN can run here (Windows); without it a
+/// clean show meant for Real-ESRGAN keeps the profile's upscaler.
+pub fn pick(samples: &[SourceInfo], clean: CleanSdUpscaler, vs_mlrt: bool) -> (Pick, String) {
     if samples.is_empty() {
         return (Pick::Profile, "no files to measure".into());
     }
@@ -105,7 +106,9 @@ pub fn pick(samples: &[SourceInfo], vs_mlrt: bool) -> (Pick, String) {
             ),
         );
     }
-    if vs_mlrt {
+    if clean == CleanSdUpscaler::Proteus {
+        (Pick::Proteus, format!("clean source: {desc}"))
+    } else if vs_mlrt {
         (Pick::Esrgan, format!("clean source: {desc}"))
     } else {
         (
@@ -164,6 +167,9 @@ pub fn sample_indices(n: usize) -> Vec<usize> {
 mod tests {
     use super::*;
 
+    const E: CleanSdUpscaler = CleanSdUpscaler::Esrgan;
+    const P: CleanSdUpscaler = CleanSdUpscaler::Proteus;
+
     fn src(
         codec: &str,
         w: u32,
@@ -211,21 +217,50 @@ mod tests {
     #[test]
     fn clean_dvds_get_esrgan() {
         for s in [thunder_saga_z(), twin_fist(), night_hunter()] {
-            let (p, why) = pick(&[s.clone(), s], true);
+            let (p, why) = pick(&[s.clone(), s], E, true);
             assert_eq!(p, Pick::Esrgan, "{why}");
             assert!(why.starts_with("clean source"), "{why}");
         }
     }
 
     #[test]
+    fn clean_dvds_get_proteus_when_preferred() {
+        for s in [thunder_saga_z(), twin_fist(), night_hunter()] {
+            let (p, why) = pick(&[s.clone(), s], P, true);
+            assert_eq!(p, Pick::Proteus, "{why}");
+            assert!(why.starts_with("clean source"), "{why}");
+        }
+        // Also where Real-ESRGAN can't run (Mac)
+        assert_eq!(pick(&[thunder_saga_z()], P, false).0, Pick::Proteus);
+        // A cropped widescreen DVD is clean SD too
+        let iron_brawler = src("hevc", 712, 358, 29.97, Some(2_000_000), None);
+        assert_eq!(pick(&[iron_brawler], P, true).0, Pick::Proteus);
+    }
+
+    #[test]
+    fn the_clean_sd_preference_leaves_the_other_branches_alone() {
+        for clean in [E, P] {
+            for s in [sewer_squad_87(), amv(), amv_240p()] {
+                assert_eq!(pick(&[s], clean, true).0, Pick::Iris);
+            }
+            assert_eq!(pick(&[arena_movie()], clean, true).0, Pick::Profile);
+            assert_eq!(
+                pick(&[thunder_saga_z(), sewer_squad_87()], clean, true).0,
+                Pick::Iris
+            );
+            assert_eq!(pick(&[], clean, true).0, Pick::Profile);
+        }
+    }
+
+    #[test]
     fn poor_sources_get_iris() {
         for s in [sewer_squad_87(), amv(), amv_240p()] {
-            let (p, why) = pick(&[s], true);
+            let (p, why) = pick(&[s], E, true);
             assert_eq!(p, Pick::Iris, "{why}");
         }
-        assert!(pick(&[amv_240p()], true).1.contains("360x240 picture"));
+        assert!(pick(&[amv_240p()], E, true).1.contains("360x240 picture"));
         assert!(
-            pick(&[sewer_squad_87()], true)
+            pick(&[sewer_squad_87()], E, true)
                 .1
                 .contains("low bitrate (0.12")
         );
@@ -234,22 +269,22 @@ mod tests {
     #[test]
     fn hd_and_mac_keep_the_profile() {
         let hd = src("hevc", 1912, 1072, 23.976, None, Some(1_680_000));
-        assert_eq!(pick(&[hd], true).0, Pick::Profile);
+        assert_eq!(pick(&[hd], E, true).0, Pick::Profile);
         // 720p: bitrate can't tell a poor source (a VHS capture) from a good encode
-        assert_eq!(pick(&[arena_movie()], true).0, Pick::Profile);
+        assert_eq!(pick(&[arena_movie()], E, true).0, Pick::Profile);
         // A cropped widescreen DVD is full width: judged by its bitrate, not its height
         let iron_brawler = src("hevc", 712, 358, 29.97, Some(2_000_000), None);
-        assert_eq!(pick(&[iron_brawler], true).0, Pick::Esrgan);
+        assert_eq!(pick(&[iron_brawler], E, true).0, Pick::Esrgan);
         // Without vs-mlrt a clean show keeps Topaz; a poor one still gets Iris
-        assert_eq!(pick(&[thunder_saga_z()], false).0, Pick::Profile);
-        assert_eq!(pick(&[sewer_squad_87()], false).0, Pick::Iris);
-        assert_eq!(pick(&[], true).0, Pick::Profile);
+        assert_eq!(pick(&[thunder_saga_z()], E, false).0, Pick::Profile);
+        assert_eq!(pick(&[sewer_squad_87()], E, false).0, Pick::Iris);
+        assert_eq!(pick(&[], E, true).0, Pick::Profile);
     }
 
     #[test]
     fn a_split_show_goes_to_iris() {
         assert_eq!(
-            pick(&[thunder_saga_z(), sewer_squad_87()], true).0,
+            pick(&[thunder_saga_z(), sewer_squad_87()], E, true).0,
             Pick::Iris
         );
     }

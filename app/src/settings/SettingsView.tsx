@@ -4,6 +4,7 @@ import {
   api,
   folderLabel,
   type AppSettings,
+  type CleanSdUpscaler,
   type LibraryKind,
   type MakemkvStatus,
   type OriginalFile,
@@ -166,6 +167,24 @@ export function SettingsView() {
               </p>
             </Tip>
             <h2 className="pt-4 text-base font-semibold">Encoding</h2>
+            <Tip text={SETTINGS_HELP.cleanSdUpscaler}>
+              <label className="block text-sm text-neutral-600 dark:text-neutral-300" htmlFor="clean-sd-upscaler">
+                Clean SD upscaler (Anime, Auto)
+                <InfoMark />
+              </label>
+              <select
+                id="clean-sd-upscaler"
+                className={`${input} mt-1 w-full max-w-xs`}
+                value={settings.cleanSdUpscaler ?? "esrgan"}
+                onChange={(e) => setSettings({ ...settings, cleanSdUpscaler: e.target.value as CleanSdUpscaler })}
+              >
+                <option value="esrgan">Real-ESRGAN + waifu2x (faithful)</option>
+                <option value="proteus">Topaz Proteus (cleaner)</option>
+              </select>
+              <p className="mt-0.5 text-xs text-neutral-500">
+                What the Auto upscaler gives clean DVDs and other clean SD shows.
+              </p>
+            </Tip>
             <Tip text={SETTINGS_HELP.parallelChunks}>
               <label className="block text-sm text-neutral-600 dark:text-neutral-300" htmlFor="parallel-chunks">
                 Chunks at once (Anime AV1)

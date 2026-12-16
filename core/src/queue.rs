@@ -22,6 +22,7 @@ use crate::pipeline::{Control, RunEnv, output_base};
 use crate::plan::Route;
 use crate::process::{Runner, SystemRunner};
 use crate::report::file_report;
+use crate::settings::CleanSdUpscaler;
 use crate::tools::install::Installer;
 use crate::tools::set::{Needs, ToolSet, ToolStatus};
 use crate::tools::{self, find_scripts_dir};
@@ -70,6 +71,9 @@ pub struct AppSettings {
     /// Chunks of an encode-only job (Anime AV1) encoded at the same time on this computer
     /// (1–3). Several SVT-AV1 encoders can use more of a many-core CPU than one.
     pub parallel_chunks: u32,
+    /// What `AutoPick` gives clean SD shows (DVDs): Real-ESRGAN + waifu2x or Topaz Proteus.
+    /// A `CleanSdUpscaler` in a job's options or a settings file wins.
+    pub clean_sd_upscaler: CleanSdUpscaler,
 }
 
 /// A Jellyfin library root and what it holds.
@@ -226,6 +230,7 @@ impl Default for AppSettings {
             makemkv_approved: false,
             rip_dir: None,
             parallel_chunks: 1,
+            clean_sd_upscaler: CleanSdUpscaler::Esrgan,
         }
     }
 }
@@ -948,7 +953,15 @@ impl Engine {
             };
             // One upscaler per show (AutoPick), kept with its jobs so each episode and a later
             // replan use the same one
-            let options = match batch::with_pick(&input, &files, &options, &runner, &probe, &log) {
+            let options = match batch::with_pick(
+                &input,
+                &files,
+                &options,
+                settings.clean_sd_upscaler,
+                &runner,
+                &probe,
+                &log,
+            ) {
                 Ok(o) => o,
                 Err(e) => {
                     let paths: Vec<PathBuf> = files.iter().map(|f| f.path.clone()).collect();
@@ -963,6 +976,7 @@ impl Engine {
                     &input,
                     files,
                     &options,
+                    settings.clean_sd_upscaler,
                     &out_dir,
                     &runner,
                     &engine.0.gpu,
@@ -3475,6 +3489,19 @@ mod tests {
         assert!(
             AppSettings::default().parallel_chunks == 1,
             "one chunk at a time unless asked"
+        );
+    }
+
+    #[test]
+    fn clean_sd_upscaler_app_setting() {
+        // Settings saved before it existed keep the study's pick
+        let old: AppSettings = serde_json::from_str(r#"{ "parallelChunks": 2 }"#).unwrap();
+        assert_eq!(old.clean_sd_upscaler, CleanSdUpscaler::Esrgan);
+        let s: AppSettings = serde_json::from_str(r#"{ "cleanSdUpscaler": "proteus" }"#).unwrap();
+        assert_eq!(s.clean_sd_upscaler, CleanSdUpscaler::Proteus);
+        assert_eq!(
+            serde_json::to_value(&s).unwrap()["cleanSdUpscaler"],
+            "proteus"
         );
     }
 }

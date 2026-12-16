@@ -172,9 +172,12 @@ fn probe_files(runner: &dyn Runner, tools: &ProbeTools, videos: &[VideoFile]) ->
 }
 
 /// Reads settings and every file of `input` (a file or a folder), and plans each one.
+/// `clean_sd` is as for [`with_pick`].
+#[allow(clippy::too_many_arguments)]
 pub fn prepare(
     input: &Path,
     options: &Map<String, Value>,
+    clean_sd: settings::CleanSdUpscaler,
     out_dir: &Path,
     runner: &dyn Runner,
     gpu: &GpuChoice,
@@ -183,7 +186,9 @@ pub fn prepare(
 ) -> Result<Batch> {
     let input = std::path::absolute(input)?;
     let videos = list_videos(&input)?;
-    prepare_files(&input, videos, options, out_dir, runner, gpu, tools, log)
+    prepare_files(
+        &input, videos, options, clean_sd, out_dir, runner, gpu, tools, log,
+    )
 }
 
 /// Job options merged with the `upscale-settings.json` files for `input` and its parents, with
@@ -210,11 +215,15 @@ pub fn plans_independently(r: &Resolved) -> bool {
 
 /// `AutoPick`: when the settings want an upscaler picked for this show and `options` don't hold
 /// one yet, looks at a couple of `videos` ([`pick::sample_indices`]) and returns `options` with
-/// `Picked` and `PickNote` added. Otherwise `options` as they are.
+/// `Picked` and `PickNote` added. Otherwise `options` as they are. `clean_sd` is the app's
+/// choice for clean SD shows (Settings), used unless the options or a settings file set
+/// `CleanSdUpscaler`.
+#[allow(clippy::too_many_arguments)]
 pub fn with_pick(
     input: &Path,
     videos: &[VideoFile],
     options: &Map<String, Value>,
+    clean_sd: settings::CleanSdUpscaler,
     runner: &dyn Runner,
     tools: &ProbeTools,
     log: &dyn Log,
@@ -232,7 +241,12 @@ pub fn with_pick(
         .filter_map(|f| probe_source(runner, &tools.ffprobe, f).ok())
         .collect();
     // vs-mlrt (Real-ESRGAN) has Windows builds only
-    let (mut picked, mut why) = pick::pick(&samples, cfg!(windows));
+    let clean = if r.is_explicit("CleanSdUpscaler") {
+        r.settings.clean_sd_upscaler
+    } else {
+        clean_sd
+    };
+    let (mut picked, mut why) = pick::pick(&samples, clean, cfg!(windows));
     // A clean-looking SD show can still be a tape master: a look at its colour picture
     if picked != settings::Pick::Iris && pick::is_sd(&samples) {
         let tape: Vec<pick::Tape> = files
@@ -286,11 +300,13 @@ fn tape_measure(
 
 /// Plans `videos` together (season consensus spans them). `input` is the folder or file the
 /// settings files are looked up from. `tools` come from `tools::set::ensure_probe`.
+/// `clean_sd` is as for [`with_pick`].
 #[allow(clippy::too_many_arguments)]
 pub fn prepare_files(
     input: &Path,
     videos: Vec<VideoFile>,
     options: &Map<String, Value>,
+    clean_sd: settings::CleanSdUpscaler,
     out_dir: &Path,
     runner: &dyn Runner,
     gpu: &GpuChoice,
@@ -299,7 +315,7 @@ pub fn prepare_files(
 ) -> Result<Batch> {
     let input = std::path::absolute(input)?;
     let dir = settings::settings_dir(&input);
-    let options = &with_pick(&input, &videos, options, runner, tools, log)?;
+    let options = &with_pick(&input, &videos, options, clean_sd, runner, tools, log)?;
     let resolved = resolve_settings(&input, options)?;
     for w in &resolved.warnings {
         log.warn(w);

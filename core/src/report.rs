@@ -91,6 +91,7 @@ fn file_lines_into(b: &Batch, p: &FilePlan, lines: &mut Vec<String>) {
             if p.upscale && s.auto_pick && s.picked.is_some() {
                 let name = match s.picked {
                     Some(crate::settings::Pick::Esrgan) => b.model_label.clone(),
+                    Some(crate::settings::Pick::Proteus) => "Topaz Proteus".into(),
                     Some(crate::settings::Pick::Iris) => "Topaz Iris".into(),
                     _ => "the profile's upscaler".into(),
                 };

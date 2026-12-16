@@ -53,7 +53,7 @@ export const ADD_HELP = {
   native:
     "Many anime are drawn below 1080p and scaled up for Blu-ray. Auto finds that true resolution and works from it, which gives sharper lines. Off upscales the 1080p picture as it is.",
   autoPick:
-    "Auto checks two episodes of each show (or the movie) and picks one upscaler for all of it: Real-ESRGAN + waifu2x for clean SD such as DVDs (Windows), Topaz Iris for web, tape and low-bitrate rips, Proteus for 720p and up. Tape-mastered shows go to Iris too. The plan says why.",
+    "Auto checks two episodes of each show (or the movie) and picks one upscaler for all of it: Real-ESRGAN + waifu2x or Topaz Proteus for clean SD such as DVDs (Settings → Encoding), Topaz Iris for web, tape and low-bitrate rips, Proteus for 720p and up. Tape-mastered shows go to Iris too. The plan says why.",
   topazModel:
     "Proteus is faithful and gentle: best for clean DVDs and HD. Iris cleans noisy, tape-sourced (VHS) and low-bitrate SD, such as old TV rips and web videos, and keeps line colours as drawn. Topaz tvai_up settings below replace this choice.",
   topaz:
@@ -108,6 +108,8 @@ export const SETTINGS_HELP = {
     "Uses tools from your PATH, winget and your own Python instead of the tools folder. Only for setups that already have them: the versions Upscale was tested with aren't used.",
   original: `What the Add sheet starts with for the original file. ${ADD_HELP.original}`,
   lossless: `What the Add and Rip sheets start with. ${ADD_HELP.lossless}`,
+  cleanSdUpscaler:
+    "What Auto picks for clean SD shows such as DVDs. Real-ESRGAN + waifu2x is the most faithful to the source: sharp lines, line colours and some grain kept. Topaz Proteus gives a cleaner, softer picture and is slower. Web, tape and low-bitrate rips still get Iris, 720p and up the profile's upscaler. Shows already picked for keep their upscaler.",
   parallelChunks:
     "How many pieces of an Anime AV1 job encode side by side. 2 or 3 can finish sooner on a CPU with many cores; compare the fps with 1 first. Upscales always run one piece at a time.",
   makemkvInstall:

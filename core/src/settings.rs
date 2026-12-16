@@ -69,6 +69,7 @@ pub const FILE_KEYS: &[&str] = &[
     "Blend",
     "KeepAudioTitles",
     "AutoPick",
+    "CleanSdUpscaler",
 ];
 
 /// Keys only a job option can set (script parameters that a settings file can't).
@@ -87,7 +88,7 @@ pub const OPTION_ONLY_KEYS: &[&str] = &[
 macro_rules! choice {
     ($(#[$m:meta])* $name:ident { $($variant:ident = $text:literal),+ $(,)? }) => {
         $(#[$m])*
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
         #[serde(rename_all = "lowercase")]
         pub enum $name { $($variant),+ }
 
@@ -110,7 +111,13 @@ macro_rules! choice {
 choice!(Upscaler { Auto = "auto", Vs = "vs", Topaz = "topaz", None = "none" });
 choice!(
     /// `AutoPick`'s choice for a show (see `pick.rs`).
-    Pick { Esrgan = "esrgan", Iris = "iris", Profile = "profile" }
+    Pick { Esrgan = "esrgan", Proteus = "proteus", Iris = "iris", Profile = "profile" }
+);
+choice!(
+    /// What `AutoPick` gives clean SD (a DVD or a good encode of one): Real-ESRGAN + waifu2x
+    /// (the study's pick, most faithful) or Topaz Proteus (cleaner, softer). Low-quality, tape
+    /// and above-SD shows are picked for as before.
+    CleanSdUpscaler { Esrgan = "esrgan", Proteus = "proteus" }
 );
 choice!(TopazModel { Proteus = "proteus", Iris = "iris" });
 choice!(Model { Cugan = "cugan", Onnx = "onnx", Esrgan = "esrgan" });
@@ -137,6 +144,8 @@ pub struct Settings {
     /// `AutoPick`'s result for this show, once its files have been looked at.
     pub picked: Option<Pick>,
     pub pick_note: String,
+    /// `AutoPick`'s upscaler for clean SD shows.
+    pub clean_sd_upscaler: CleanSdUpscaler,
     pub topaz_path: Option<PathBuf>,
     /// `None` until resolved: ONNX if a model file is given or found, else Real-CUGAN.
     pub model: Option<Model>,
@@ -220,6 +229,7 @@ impl Default for Settings {
             auto_pick: true,
             picked: None,
             pick_note: String::new(),
+            clean_sd_upscaler: CleanSdUpscaler::Esrgan,
             topaz_path: None,
             model: None,
             onnx: None,
@@ -348,6 +358,10 @@ impl Settings {
             "AutoPick" => self.auto_pick = as_bool(v)?,
             "Picked" => self.picked = Some(choice(v, Pick::parse, Pick::allowed())?),
             "PickNote" => self.pick_note = as_string(v)?,
+            "CleanSdUpscaler" => {
+                self.clean_sd_upscaler =
+                    choice(v, CleanSdUpscaler::parse, CleanSdUpscaler::allowed())?
+            }
             "TopazPath" => self.topaz_path = Some(PathBuf::from(as_string(v)?)),
             "Model" => self.model = Some(choice(v, Model::parse, Model::allowed())?),
             "Onnx" => {
@@ -674,11 +688,13 @@ pub fn resolve(options: &Map<String, Value>, files: &[PathBuf]) -> Result<Resolv
                     s.blend = SD_BLEND;
                 }
             }
+            Pick::Proteus => s.topaz_model = TopazModel::Proteus,
             Pick::Iris => s.topaz_model = TopazModel::Iris,
             Pick::Profile => {}
         }
         let name = match pick {
             Pick::Esrgan => "Real-ESRGAN + waifu2x",
+            Pick::Proteus => "Topaz Proteus",
             Pick::Iris => "Topaz Iris",
             Pick::Profile => "the profile's upscaler",
         };
@@ -754,6 +770,31 @@ mod tests {
     }
 
     #[test]
+    fn clean_sd_upscaler_is_a_preference_not_an_upscaler() {
+        let r = |v: Value| resolve(v.as_object().unwrap(), &[]).unwrap();
+        assert_eq!(
+            r(json!({})).settings.clean_sd_upscaler,
+            CleanSdUpscaler::Esrgan
+        );
+        let res = r(json!({ "CleanSdUpscaler": "Proteus" }));
+        assert_eq!(res.settings.clean_sd_upscaler, CleanSdUpscaler::Proteus);
+        assert!(res.is_explicit("CleanSdUpscaler"));
+        // It tells AutoPick what to pick; it doesn't switch AutoPick off like naming the
+        // upscaler does
+        assert!(res.settings.needs_pick());
+        assert!(resolve(&opts(json!({ "CleanSdUpscaler": "iris" })), &[]).is_err());
+        // From a settings file too
+        let dir = tree(&[(
+            "show/upscale-settings.json",
+            r#"{ "CleanSdUpscaler": "proteus" }"#,
+        )]);
+        let files = find_settings_files(&dir.path().join("show"));
+        let res = resolve(&Map::new(), &files).unwrap();
+        assert_eq!(res.settings.clean_sd_upscaler, CleanSdUpscaler::Proteus);
+        assert!(res.warnings.is_empty(), "{:?}", res.warnings);
+    }
+
+    #[test]
     fn auto_pick_sets_the_upscaler_for_anime_topaz() {
         let r = |v: Value| resolve(v.as_object().unwrap(), &[]).unwrap().settings;
         // On by default for Anime (Topaz); nothing changes until a show has been looked at
@@ -767,6 +808,11 @@ mod tests {
         assert!(s.use_topaz() && !s.needs_pick());
         assert_eq!(s.topaz_filter, IRIS_TOPAZ_FILTER);
         let s = r(json!({ "Picked": "profile" }));
+        assert_eq!(s.topaz_filter, DEFAULT_TOPAZ_FILTER);
+        // Clean SD on Proteus: the Topaz route with Proteus's preset
+        let s = r(json!({ "Picked": "proteus", "PickNote": "clean source" }));
+        assert!(s.use_topaz() && !s.uses_vs_mlrt() && !s.needs_pick());
+        assert_eq!((s.topaz_model, s.model), (TopazModel::Proteus, None));
         assert_eq!(s.topaz_filter, DEFAULT_TOPAZ_FILTER);
         // Off when switched off, for other profiles, or when the upscaler is named
         for opts in [
