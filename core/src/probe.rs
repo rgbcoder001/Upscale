@@ -76,6 +76,9 @@ pub struct MkvTrack {
     pub forced: bool,
     /// The track's size from mkvmerge's statistics tags, when the file has them.
     pub bytes: Option<u64>,
+    /// Subtitles: how many events the track holds (mkvmerge's `num_index_entries`), when the
+    /// file indexes them. DVD rips have no statistics tags, but do index their VobSub tracks.
+    pub events: Option<u64>,
 }
 
 /// One ffprobe audio stream (used for the EAC3 companions).
@@ -233,6 +236,7 @@ pub fn parse_mkvmerge(json: &str) -> Result<Vec<MkvTrack>> {
         track_name: get_str(a, "file_name"),
         forced: false,
         bytes: u64::try_from(get_int(a, "size")).ok().filter(|&b| b > 0),
+        events: None,
     });
     Ok(list(&info, "tracks")
         .iter()
@@ -251,6 +255,9 @@ pub fn parse_mkvmerge(json: &str) -> Result<Vec<MkvTrack>> {
                 bytes: u64::try_from(get_int(p, "tag_number_of_bytes"))
                     .ok()
                     .filter(|&b| b > 0),
+                events: u64::try_from(get_int(p, "num_index_entries"))
+                    .ok()
+                    .filter(|&n| n > 0 && get_str(t, "type").as_deref() == Some("subtitles")),
             }
         })
         .chain(attachments)
@@ -461,6 +468,21 @@ mod tests {
         let s = parse_source_info(r#"{"streams":[{}],"format":{}}"#, frame).unwrap();
         assert!(s.mdm.is_none());
         assert_eq!(s.frame_rate, 0.0);
+    }
+
+    #[test]
+    fn subtitle_event_counts_come_from_the_index() {
+        // A DVD rip: no statistics tags; the video's index entries are not events
+        let json = r#"{"tracks": [
+            {"id": 0, "type": "video", "codec": "MPEG-1/2", "properties": {"num_index_entries": 3044}},
+            {"id": 3, "type": "subtitles", "codec": "VobSub",
+             "properties": {"language": "eng", "track_name": "English Credits", "num_index_entries": 26}},
+            {"id": 4, "type": "subtitles", "codec": "VobSub",
+             "properties": {"language": "eng", "track_name": "English Subtitles", "num_index_entries": 0}}
+        ]}"#;
+        let t = parse_mkvmerge(json).unwrap();
+        let events: Vec<_> = t.iter().map(|t| (t.id, t.events, t.bytes)).collect();
+        assert_eq!(events, [(0, None, None), (3, Some(26), None), (4, None, None)]);
     }
 
     #[test]
