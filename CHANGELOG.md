@@ -2,6 +2,23 @@
 
 Every Upscale release, newest first. Each section is the release's notes from `.github/release-notes/`, as shown on GitHub and in the app's update banner.
 
+## v0.14.0
+
+**Topaz Proteus for clean DVDs, if you prefer it, and the right subtitles on DVD rips.**
+
+**Windows: ready.** **macOS (Apple Silicon): ready.**
+
+#### Clean SD upscaler (Anime (Topaz) profile, Auto)
+
+- **New setting: Settings → Encoding → Clean SD upscaler.** Choose what Auto gives clean SD sources such as DVDs: **Real-ESRGAN + waifu2x** (the default: crisp, faithful line colour) or **Topaz Proteus** (softer and cleaner, closer to the source's line weight, keeps paint texture and light grain).
+- Low-quality, tape-mastered and 720p-and-up sources are picked for as before, and a show already picked keeps its upscaler.
+- Also available as `CleanSdUpscaler` in `upscale-settings.json` and with `--set` on the CLI. The comparison behind it is in [docs/research/sd-upscaler-selection.md](https://github.com/rgbcoder001/Upscale/blob/main/docs/research/sd-upscaler-selection.md) (section 5.5).
+
+#### Fixes
+
+- **A credits-only subtitle track is never the default.** Some DVDs carry the opening and ending staff credits as their own English track ahead of the full one; Auto made it the default. It is now kept and named `English Credits`, and the full subtitles are the default.
+- **Signs tracks are told apart on DVD rips too.** Without size tags, Auto now compares how many subtitles each track holds.
+
 ## v0.13.0
 
 **Better upscales for SD cartoons and anime, picked for you per show.** Upscale now checks two episodes of each show and chooses the upscaler that suits its source: Real-ESRGAN + waifu2x for clean DVDs, Topaz Iris for web rips, low-bitrate encodes and tape masters. SD and 720p sources go to 1080p.
