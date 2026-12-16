@@ -1379,7 +1379,7 @@ mod tests {
         assert_eq!((d.eac3, d.audio_id, d.sub_id), (None, Some(1), Some(5)));
     }
 
-    /// A DVD rip (Ragnarok the Animation): an English credits track before the full one, two
+    /// A DVD rip: an English credits track before the full one, two
     /// 2.0 audio tracks, no statistics tags; mkvmerge indexes the VobSub events.
     fn dvd_with_credits(credits_name: Option<&str>) -> Vec<MkvTrack> {
         let vobsub = |id, name: Option<&str>, events| MkvTrack {
