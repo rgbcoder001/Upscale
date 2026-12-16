@@ -124,7 +124,11 @@ export interface AppSettings {
   ripDir?: string | null;
   /** Chunks of an Anime AV1 job encoded at the same time on this computer (1–3). */
   parallelChunks?: number;
+  /** What AutoPick gives clean SD shows (DVDs); a CleanSdUpscaler setting in a job or settings file wins. */
+  cleanSdUpscaler?: CleanSdUpscaler;
 }
+
+export type CleanSdUpscaler = "esrgan" | "proteus";
 
 export type LibraryKind = "movies" | "shows";
 

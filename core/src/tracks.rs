@@ -16,6 +16,10 @@ static SIGNS_SONGS: LazyLock<Regex> =
 /// Subtitles that transcribe the dub: kept, never default.
 static DUBTITLES: LazyLock<Regex> =
     LazyLock::new(|| Regex::new("(?i)dubtitle").expect("valid regex"));
+/// Staff credits for the opening and ending (DVDs often carry them as their own track): kept,
+/// never default.
+static CREDITS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\bcredits?\b").expect("valid regex"));
 static COMMENTARY: LazyLock<Regex> =
     LazyLock::new(|| Regex::new("(?i)commentary").expect("valid regex"));
 static FORCED: LazyLock<Regex> = LazyLock::new(|| Regex::new("(?i)forced").expect("valid regex"));
@@ -46,6 +50,8 @@ pub struct Track {
     pub channels: i64,
     /// Size from the source's statistics tags, if it has them.
     pub bytes: Option<u64>,
+    /// Subtitles: how many events the source indexes, if it does.
+    pub events: Option<u64>,
 }
 
 impl Track {
@@ -225,6 +231,7 @@ pub fn plan_tracks_with(
             new_name,
             channels: t.audio_channels,
             bytes: t.bytes,
+            events: t.events,
         }
     };
     let audio: Vec<Track> = tracks
@@ -383,7 +390,7 @@ fn is_lossy_copy(t: &Track, audio: &[Track], keep: &[i64]) -> bool {
 
 /// The name a kept subtitle track gets: its language and what kind of track it is, e.g.
 /// `English Subtitles`, `English SDH`, `Spanish PGS`, `French Forced`, `English Signs and
-/// Songs`. Whatever else the source's name says is dropped.
+/// Songs`, `English Credits`. Whatever else the source's name says is dropped.
 pub fn subtitle_track_name(iso: &str, source_name: Option<&str>, forced: bool) -> String {
     let lang = language_name(iso);
     let n = source_name.unwrap_or("");
@@ -391,6 +398,8 @@ pub fn subtitle_track_name(iso: &str, source_name: Option<&str>, forced: bool) -
         "Dubtitles"
     } else if COMMENTARY.is_match(n) {
         "Commentary"
+    } else if CREDITS.is_match(n) {
+        "Credits"
     } else if SIGNS_SONGS.is_match(n) {
         "Signs and Songs"
     } else if forced || FORCED.is_match(n) {
@@ -469,7 +478,8 @@ fn auto_audio(plan: &TrackPlan) -> (String, String) {
 
 /// English subtitles split into the full track (for Japanese audio) and Signs and Songs (for
 /// English audio). With two or more tracks, the smaller is signs when it holds under half the
-/// data of the larger; otherwise (and without sizes) the names decide.
+/// data of the larger (by bytes, or else by event count); otherwise (and without either) the
+/// names decide. Credits tracks are neither.
 struct EnglishSubs<'a> {
     full: Option<&'a Track>,
     signs: Option<&'a Track>,
@@ -485,17 +495,28 @@ fn by_name<'a>(c: &[&'a Track]) -> EnglishSubs<'a> {
     }
 }
 
+/// Tracks that never hold the dialogue: dubtitles and credits.
+fn not_dialogue(t: &Track) -> bool {
+    DUBTITLES.is_match(t.name()) || CREDITS.is_match(t.name())
+}
+
 fn english_subs(plan: &TrackPlan) -> EnglishSubs<'_> {
     let mut c: Vec<&Track> = plan
         .kept_subs()
-        .filter(|t| t.iso == "eng" && !t.forced && !DUBTITLES.is_match(t.name()))
+        .filter(|t| t.iso == "eng" && !t.forced && !not_dialogue(t))
         .collect();
-    if c.len() < 2 || c.iter().any(|t| t.bytes.is_none()) {
+    // Bytes when every track has them, else event counts when every track has them
+    let size: fn(&Track) -> Option<u64> = if c.iter().all(|t| t.bytes.is_some()) {
+        |t| t.bytes
+    } else {
+        |t| t.events
+    };
+    if c.len() < 2 || c.iter().any(|t| size(t).is_none()) {
         return by_name(&c);
     }
-    c.sort_by_key(|t| std::cmp::Reverse(t.bytes));
+    c.sort_by_key(|t| std::cmp::Reverse(size(t)));
     let (large, small) = (c[0], c[c.len() - 1]);
-    if small.bytes.unwrap_or(0).saturating_mul(2) >= large.bytes.unwrap_or(0) {
+    if size(small).unwrap_or(0).saturating_mul(2) >= size(large).unwrap_or(0) {
         return by_name(&c);
     }
     EnglishSubs {
@@ -600,7 +621,7 @@ pub fn default_tracks(
     } else {
         let in_lang: Vec<&Track> = plan
             .kept_subs()
-            .filter(|t| t.iso.eq_ignore_ascii_case(default_subs) && !DUBTITLES.is_match(t.name()))
+            .filter(|t| t.iso.eq_ignore_ascii_case(default_subs) && !not_dialogue(t))
             .collect();
         d.sub_id = in_lang
             .iter()
@@ -649,6 +670,7 @@ mod tests {
             track_name: name.map(Into::into),
             forced,
             bytes: None,
+            events: None,
         }
     }
 
@@ -1355,6 +1377,66 @@ mod tests {
         assert!(p.eac3.is_empty());
         let d = default_tracks(&p, &[], "jpn", "eng");
         assert_eq!((d.eac3, d.audio_id, d.sub_id), (None, Some(1), Some(5)));
+    }
+
+    /// A DVD rip: an English credits track before the full one, two
+    /// 2.0 audio tracks, no statistics tags; mkvmerge indexes the VobSub events.
+    fn dvd_with_credits(credits_name: Option<&str>) -> Vec<MkvTrack> {
+        let vobsub = |id, name: Option<&str>, events| MkvTrack {
+            events: Some(events),
+            ..mkv(id, "subtitles", "VobSub", "eng", 0, name, false)
+        };
+        vec![
+            mkv(1, "audio", "AC-3", "eng", 2, Some("English - DD 2.0"), false),
+            mkv(2, "audio", "AC-3", "jpn", 2, Some("Japanese - DD 2.0"), false),
+            vobsub(3, credits_name, 26),
+            vobsub(4, Some("English Subtitles"), 419),
+        ]
+    }
+
+    #[test]
+    fn a_credits_track_is_never_the_default() {
+        let d = auto(&dvd_with_credits(Some("English Credits")));
+        assert_eq!(d.audio_id, Some(2), "jpn 2.0 vs eng 2.0");
+        assert_eq!(d.sub_id, Some(4), "the full track, not the credits");
+        assert_eq!(d.sub_reason.as_deref(), Some("full subtitles for jpn audio"));
+        assert!(
+            d.sub_names.is_empty(),
+            "the credits track is not renamed Signs and Songs: {:?}",
+            d.sub_names
+        );
+
+        // English audio: no signs track, so nothing on (the credits are not signs)
+        let mut tracks = dvd_with_credits(Some("English Credits"));
+        tracks[0].audio_channels = 6;
+        let d = auto(&tracks);
+        assert_eq!((d.sub_id, d.subs_off), (None, true));
+
+        // An explicit language skips it too, and so would a lone credits track
+        let p = plan_tracks(&tracks, &[], &langs(&["eng", "jpn"]));
+        assert_eq!(default_tracks(&p, &[], "jpn", "eng").sub_id, Some(4));
+        let p = plan_tracks(&tracks[..3], &[], &langs(&["eng", "jpn"]));
+        assert_eq!(default_tracks(&p, &[], "jpn", "eng").sub_id, None);
+
+        // Neither track is forced
+        let p = plan_tracks(&tracks, &[], &langs(&["eng", "jpn"]));
+        assert!(p.kept_subs().all(|t| !t.forced));
+    }
+
+    #[test]
+    fn event_counts_tell_subtitles_apart_without_statistics_tags() {
+        // Unnamed tracks: the one with 26 events is signs, the 419-event one is full
+        let d = auto(&dvd_with_credits(None));
+        assert_eq!(d.sub_id, Some(4));
+        assert_eq!(
+            d.sub_names,
+            [(3, SIGNS_SUBS_NAME.to_string())],
+            "#4 is already English Subtitles"
+        );
+        assert_eq!(
+            subtitle_track_name("eng", Some("English Credits"), false),
+            "English Credits"
+        );
     }
 
     #[test]

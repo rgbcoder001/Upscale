@@ -21,6 +21,8 @@ Upscale 0.13 now picks the upscaler once per show from two sampled episodes. It 
 
 Auto's pick looked best, or acceptable, on 24 of the 26 shows compared by eye. The two misses are a soft DVD (*Iron Brawler*) and a 720p VHS transfer, which keeps the profile's Proteus although Iris looked better. We also tested a measure that catches it: comparing the two upscalers' outputs directly. We rejected it because it's unreliable near its cut-off and slow, as Figure 3 shows.
 
+*Follow-up (15 December 2026, section 5.5):* the study judged faithfulness. Judged on a clean look instead, the library's owner prefers Topaz Proteus on clean DVDs. A new `CleanSdUpscaler` setting chooses what clean SD gets, and this owner's copy uses Proteus. The built-in default stays Real-ESRGAN + waifu2x.
+
 ## 1. The question
 
 Upscale's Anime (Topaz) profile used Topaz Proteus for everything, and the Anime profile used Real-CUGAN. A large part of a typical cartoon and anime library is 480p DVD material, and that material varies:
@@ -161,6 +163,23 @@ On a soft source, Real-ESRGAN invents heavy outlines, so it drifts much more tha
 
 We didn't build it.
 
+### 5.5 Clean SD: Proteus as a choice (follow-up, 15 December 2026)
+
+**Why.** Sections 3 and 6 rank upscalers by faithfulness: line weight, line colour and grain as in the source. On *Rune Knights* (a clean, telecined DVD at 0.45 bits per pixel), the library's owner compared Real-ESRGAN + 30% and + 50% waifu2x, Proteus and Iris on the same 30-second clip. They preferred Proteus, which kept the painted backgrounds best; Iris was close but softer and slower. Their criterion is a clean, natural-looking picture, not the most faithful one, and they expected the same on clean DVDs in general.
+
+**Test.** Four more clean DVD shows from the library, all of which `AutoPick` sends to Real-ESRGAN: a 2002 MPEG-2 DVD with painted backgrounds (0.45 bits per pixel), a 1999–2000 cel-era show with grain (H.264, 0.45), a 2002 digital-era show (HEVC, 0.30) and a 2001 cel-shaded action show (H.264, 0.39). Each got a 720-frame `upscale-cli run --test-clip` with the default and with `--set Upscaler=topaz --set AutoPick=false --set TopazModel=proteus`. The app's own comparison frames (four per clip) were set side by side as source, Real-ESRGAN + waifu2x and Proteus, and viewed at 100% and 200%.
+
+| | Real-ESRGAN + 30% waifu2x | Topaz Proteus 4 |
+|---|---|---|
+| Line art | Crisp; darker and thicker than the source on all four | Softer; weight and colour close to the source |
+| Backgrounds and grain | Grain removed, flat fills | Paint texture and light grain kept |
+| Outlines inside highlights | None | Mild on two of four: a dark, slightly green edge along light lines on a face, and thin bright rims inside hair shine. Seen at 200%, hard to see at 100%. None on the other two |
+| Speed (RTX 5090, 720 frames) | About 35–40 s | About 35–40 s |
+
+**Verdict.** The owner chose Proteus for clean SD. The study's ranking stands for its criterion: by faithfulness, Real-ESRGAN + waifu2x is still sharper and has no highlight outlines. Proteus is the better match for a preference for a clean look that stays near the source's line weight.
+
+**What changed.** `CleanSdUpscaler` (`esrgan` or `proteus`) picks what `AutoPick` gives clean SD. It is in Settings → Encoding (the app's `cleanSdUpscaler`, which also applies to `upscale-cli`), and can be set in `upscale-settings.json` or with `--set`. Low-quality, tape and above-SD shows are picked for as before. A show already picked keeps its upscaler. The built-in default stays `esrgan`. This owner's settings use `proteus`.
+
 ## 6. The rules in 0.13
 
 ```mermaid
@@ -173,7 +192,9 @@ flowchart TD
     D -- yes --> I[Topaz Iris]
     D -- no --> T{"Colour detail over 0.52 (tape master)?"}
     T -- yes --> I
-    T -- no --> W{Windows with vs-mlrt?}
+    T -- no --> S{"CleanSdUpscaler = proteus?"}
+    S -- yes --> PR[Topaz Proteus]
+    S -- no --> W{Windows with vs-mlrt?}
     W -- yes --> E["Real-ESRGAN + 30% waifu2x"]
     W -- no --> P
 ```

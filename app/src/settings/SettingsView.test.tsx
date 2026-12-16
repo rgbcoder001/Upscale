@@ -32,6 +32,7 @@ describe("SettingsView", () => {
     };
     expect(hover(screen.getByLabelText("Output folder"))).toBe(SETTINGS_HELP.outputDir);
     expect(hover(screen.getByLabelText(/Chunks at once/))).toBe(SETTINGS_HELP.parallelChunks);
+    expect(hover(screen.getByLabelText(/Clean SD upscaler/))).toBe(SETTINGS_HELP.cleanSdUpscaler);
     expect(hover(screen.getByLabelText("Kind of D:\\Media\\Anime Shows"))).toBe(SETTINGS_HELP.libraryKind);
     expect(hover(screen.getByRole("button", { name: "Update tools" }))).toBe(SETTINGS_HELP.updateTools);
   });
