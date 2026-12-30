@@ -23,6 +23,11 @@ The steps are in the [README](https://github.com/rgbcoder001/Upscale/blob/main/R
 - **Anime (Topaz) always uses Proteus**, SD included. The per-show choice from 0.13 (Real-ESRGAN for clean SD, Iris for poor SD) is off by default, also for jobs already in the queue, and the Add sheet's Upscaler menu is gone.
 - To get the per-show choice back for a job, put `{"AutoPick": true}` in its Advanced settings.
 
+#### Fixes
+
+- **A credits-only subtitle track is never the default.** Some DVDs carry the opening and ending staff credits as their own English track ahead of the full one; Auto made it the default. It is now kept and named `English Credits`, and the full subtitles are the default.
+- **Signs tracks are told apart on DVD rips too.** Without size tags, Auto now compares how many subtitles each track holds.
+
 ## v0.13.0
 
 **Better upscales for SD cartoons and anime, picked for you per show.** Upscale now checks two episodes of each show and chooses the upscaler that suits its source: Real-ESRGAN + waifu2x for clean DVDs, Topaz Iris for web rips, low-bitrate encodes and tape masters. SD and 720p sources go to 1080p.

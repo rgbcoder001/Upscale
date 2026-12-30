@@ -1122,6 +1122,7 @@ mod tests {
             new_name: Some(format!("{iso} {codec}")),
             channels: 6,
             bytes: None,
+            events: None,
         };
         let tp = TrackPlan {
             audio_tracks: vec![track(1, "eng", "DTS"), track(2, "spa", "DTS")],
