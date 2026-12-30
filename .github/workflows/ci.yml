@@ -222,7 +222,7 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-      - run: tar -czf target/release/upscale-cli-linux-x86_64.tar.gz -C target/release upscale-cli
+      - run: tar -czf target/release/upscale-cli-linux-x86_64.tar.gz -C target/release upscale-cli -C ../../resources scripts
       - uses: actions/upload-artifact@v7
         with:
           name: upscale-linux
