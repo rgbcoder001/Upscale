@@ -779,6 +779,45 @@ pub fn mkvmerge_args(
     (a, notes)
 }
 
+/// Filters that turn an HDR picture (its transfer function) into SDR for a PNG; empty for SDR.
+fn tone_map(hdr: Option<&str>) -> String {
+    hdr.map_or(String::new(), |trc| {
+        format!(
+            "zscale=pin=bt2020:min=bt2020nc:tin={trc}:rin=tv:p=bt709:t=linear:npl=203,format=gbrpf32le,\
+             tonemap=hable:desat=0,zscale=t=bt709:m=gbr:r=pc,"
+        )
+    })
+}
+
+/// Frame `frame` of a y4m stream from stdin (BT.709, or HDR with this transfer function) as a
+/// PNG of `w` x `h`.
+pub fn still_args(frame: u64, w: u32, h: u32, hdr: Option<&str>, png: &Path) -> Vec<OsString> {
+    let color = if hdr.is_some() {
+        tone_map(hdr)
+    } else {
+        "scale=in_color_matrix=bt709:in_range=tv:flags=accurate_rnd+full_chroma_int,".into()
+    };
+    let vf =
+        format!("select=eq(n\\,{frame}),scale={w}:{h}:flags=lanczos,setsar=1,{color}format=rgb24");
+    let mut a = os([
+        "-v",
+        "error",
+        "-f",
+        "yuv4mpegpipe",
+        "-i",
+        "-",
+        "-vf",
+        &vf,
+        "-frames:v",
+        "1",
+        "-update",
+        "1",
+        "-y",
+    ]);
+    a.push(png.into());
+    a
+}
+
 /// One comparison image: the source (cropped, scaled to the output size) left, the final file
 /// right. `hdr` is the transfer function of an HDR pair.
 #[allow(clippy::too_many_arguments)]
@@ -804,13 +843,7 @@ pub fn compare_args(
             c.t
         )
     });
-    // A PNG has no HDR: both sides are tone mapped the same way
-    let sdr = hdr.map_or(String::new(), |trc| {
-        format!(
-            "zscale=pin=bt2020:min=bt2020nc:tin={trc}:rin=tv:p=bt709:t=linear:npl=203,format=gbrpf32le,\
-             tonemap=hable:desat=0,zscale=t=bt709:m=gbr:r=pc,"
-        )
-    });
+    let sdr = tone_map(hdr);
     let fc = format!(
         "[0:v]{crop_filter}scale={out_w}:{out_h}:flags=lanczos,setsar=1,{sdr}format=rgb24[a];[1:v]setsar=1,{sdr}format=rgb24[b];[a][b]hstack=inputs=2"
     );

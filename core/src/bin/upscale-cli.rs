@@ -159,6 +159,17 @@ enum Command {
         #[arg(long)]
         tools_dir: Option<PathBuf>,
     },
+    /// Time Proteus, AV1 and both at once on this computer (about two minutes).
+    Speed {
+        /// A 1080p video to test with (default: a generated picture).
+        path: Option<PathBuf>,
+        /// Print the result as JSON.
+        #[arg(long)]
+        json: bool,
+        /// Private tools folder. Default: <app data>/tools.
+        #[arg(long)]
+        tools_dir: Option<PathBuf>,
+    },
     /// Process a file or folder, printing progress as JSON lines.
     Run {
         #[command(flatten)]
@@ -598,6 +609,69 @@ fn ffmpeg_score(ffmpeg: &Path, a: &Path, b: &Path, filter: &str, pattern: &str) 
         .map(|c| c[1].to_string())
 }
 
+/// Times this computer and prints what it found.
+fn speed(path: Option<&Path>, json: bool, tools_dir: Option<PathBuf>) -> Result<()> {
+    let runner = SystemRunner;
+    let log = FileLog::stderr_only();
+    let gpu = pick_gpu(&list_gpus(&runner));
+    let mut set = tools::set::ensure(
+        &installer(&runner, &log, tools_dir_or_default(tools_dir)?, false),
+        Needs {
+            gpu: &gpu,
+            mlrt: false,
+            deband: false,
+            handbrake: false,
+        },
+    )?;
+    let settings = upscale_core::settings::Settings::default();
+    let topaz = settings
+        .topaz_dir()
+        .context("no Topaz folder")
+        .and_then(|d| Ok(tools::topaz::init_topaz(&runner, &d, &log)?))
+        .and_then(|t| {
+            tools::topaz::selftest(&runner, &t, &settings.topaz_filter, &log)?;
+            Ok(t)
+        });
+    match topaz {
+        Ok(t) => set.topaz = Some(t),
+        Err(e) => log.warn(&format!("Only AV1 is timed: {e}")),
+    }
+    let source = match path {
+        Some(p) => {
+            let src = upscale_core::probe::probe_source(&runner, &set.ffprobe, p)?;
+            Some((p, src.duration / 2.0))
+        }
+        None => None,
+    };
+    let status = |s: &str| log.info(s);
+    let rt = tokio::runtime::Runtime::new()?;
+    let r = rt.block_on(upscale_core::trials::speed_test(
+        &set,
+        &settings,
+        source,
+        &Control::new(),
+        &status,
+    ))?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&r)?);
+        return Ok(());
+    }
+    println!("1080p to 4K, frames per second:");
+    if let Some(fps) = r.proteus {
+        println!("  Proteus alone       {fps:.1}");
+    }
+    for s in &r.av1 {
+        println!("  AV1 preset {} alone  {:.1}", s.preset, s.fps);
+    }
+    for s in &r.both {
+        println!("  Both, preset {}      {:.1}", s.preset, s.fps);
+    }
+    if let Some(p) = r.suggested {
+        println!("Suggested preset: {p}");
+    }
+    Ok(())
+}
+
 /// The same section encoded unchunked and chunked, compared on size, VMAF and SSIM.
 fn ab(
     path: &Path,
@@ -722,6 +796,11 @@ fn main() -> ExitCode {
             set,
             tools_dir,
         } => ab(path, *minutes, out.clone(), set, tools_dir.clone()),
+        Command::Speed {
+            path,
+            json,
+            tools_dir,
+        } => speed(path.as_deref(), *json, tools_dir.clone()),
         Command::Run {
             job,
             test_clip,

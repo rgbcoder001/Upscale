@@ -78,6 +78,10 @@ impl Control {
     pub fn stopping(&self) -> bool {
         self.stop_after.load(Ordering::Relaxed)
     }
+    /// Whether the run is paused, as it changes.
+    pub(crate) fn paused(&self) -> watch::Receiver<bool> {
+        self.paused.subscribe()
+    }
     pub(crate) async fn wait_cancelled(&self) {
         let mut rx = self.cancelled.subscribe();
         let _ = rx.wait_for(|c| *c).await;

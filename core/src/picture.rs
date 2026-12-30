@@ -21,8 +21,9 @@ const NEARBY_SECS: f64 = 0.5;
 
 /// Average difference per colour value (0-255) no upscale or encode comes near.
 const MAX_DIFF: f64 = 30.0;
-/// When every sample is off by this much, the colours of the whole video are wrong.
-const MAX_TYPICAL_DIFF: f64 = 12.0;
+/// When most samples are off by this much, the colours of the whole video are wrong. Good encodes
+/// measured 0.2 to 2.9; one converted from BT.601 to BT.709 a second time, 7 to 9.
+const MAX_TYPICAL_DIFF: f64 = 6.0;
 /// How alike the brightness patterns must be, in a frame that has a pattern at all.
 const MIN_LIKENESS: f64 = 0.5;
 const PATTERN: f64 = 4.0;

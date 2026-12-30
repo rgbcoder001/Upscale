@@ -124,6 +124,25 @@ export interface AppSettings {
   ripDir?: string | null;
   /** Chunks of an Anime AV1 job encoded at the same time on this computer (1–3). */
   parallelChunks?: number;
+  /** The AV1 preset Topaz upscales start with; null = 5. */
+  defaultPreset?: number | null;
+  proteusPresets?: ProteusPreset[];
+}
+
+/** Proteus settings saved under a name, often a show's. */
+export interface ProteusPreset {
+  name: string;
+  /** As TopazFilter. */
+  filter: string;
+}
+
+/** Frames per second from 1080p to 4K (core/src/trials.rs). */
+export interface SpeedReport {
+  proteus: number | null;
+  av1: { preset: number; fps: number }[];
+  both: { preset: number; fps: number }[];
+  suggested: number | null;
+  generated: boolean;
 }
 
 export type LibraryKind = "movies" | "shows";
@@ -245,6 +264,7 @@ export interface ToolStatus {
 export interface AppInfo {
   coreVersion: string;
   gpu?: string | null;
+  os?: "linux" | "macos" | "windows";
 }
 
 export type EngineEvent =
@@ -297,6 +317,14 @@ export const api = {
   setSettings: (settings: AppSettings) => call("settings_set", { settings }, undefined),
   toolsStatus: () => call<ToolStatus[]>("tools_status", undefined, []),
   toolsUpdate: () => call<string[]>("tools_update", undefined, []),
+  /** With a video, or null for a generated picture. */
+  speedTest: (source: string | null) => call<SpeedReport | null>("speed_test", { source }, null),
+  /** The source's frame, then one per filter, as image paths. */
+  proteusCompare: (path: string, options: Record<string, unknown>, filters: string[], at: number) =>
+    call<string[]>("proteus_compare", { path, options, filters, at }, []),
+  /** Stops the speed test, comparison or Topaz setup. */
+  trialCancel: () => call("trial_cancel", undefined, undefined),
+  topazSetup: (signInOnly: boolean) => call("topaz_setup", { signInOnly }, undefined),
   showInFolder: (path: string) => call("show_in_folder", { path }, undefined),
   openPath: (path: string) => call("open_path", { path }, undefined),
   makemkvInstall: () => call<string[]>("makemkv_install", undefined, []),

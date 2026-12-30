@@ -6,11 +6,11 @@ import type { ProfileId } from "./api";
 
 /** True for every profile: shown with the profile description and in the profile tooltips. */
 const HANDBRAKE_RULE =
-  "4K sources, and HDR sources at any size, are never upscaled: they're encoded with HandBrake at their own size, with HDR10, HDR10+ and Dolby Vision kept and black bars cropped.";
+  "4K sources are never upscaled: they're encoded with HandBrake at their own size, with HDR10, HDR10+ and Dolby Vision kept and black bars cropped. Smaller HDR10 and HLG sources are upscaled with Topaz and stay HDR; other smaller HDR is encoded at its own size.";
 
 /** One line under the profile buttons. */
 export const PROFILE_SUMMARY: Record<ProfileId, string> = {
-  "anime-topaz": "Upscales anime and cartoons with Topaz Video AI, or Real-ESRGAN for clean SD, picked per show, then encodes to AV1.",
+  "anime-topaz": "Upscales anime and cartoons with Topaz Video AI (Proteus), then encodes to AV1.",
   anime: "Upscales anime to 4K with Real-CUGAN or Real-ESRGAN (vs-mlrt), anime-trained models, then encodes to AV1.",
   "anime-av1": "Keeps anime at its own size: crops black bars, undoes telecine and encodes to AV1. No AI upscaling.",
   cg: "Upscales CG and 3D animation to 4K with Topaz Video AI, then encodes to AV1. English audio by default.",
@@ -54,6 +54,12 @@ export const ADD_HELP = {
     "Many anime are drawn below 1080p and scaled up for Blu-ray. Auto finds that true resolution and works from it, which gives sharper lines. Off upscales the 1080p picture as it is.",
   topaz:
     "The Topaz upscaling filter, as tvai_up settings. Blank uses Proteus with Upscale's tested settings. Only change it if you know Topaz's filter options.",
+  proteusPreset:
+    "Settings you saved, or Upscale's own. A preset named like a show is picked by itself when you add that show.",
+  proteusCompare:
+    "Upscales one frame of this video with up to three settings, so you can pick by eye before committing hours. The queue must be stopped.",
+  proteusEstimate:
+    "On: Topaz measures the picture and the sliders push its result up or down. Off: the sliders are the exact strengths, the same for every scene.",
   defaultAudio:
     "Which audio track players pick first, as a language code (eng, jpn, …). Blank uses the profile's rule: anime picks English when it has more channels, else Japanese.",
   defaultSubtitles:
@@ -61,7 +67,7 @@ export const ADD_HELP = {
   filmGrain:
     "Measures the source's grain and has the player re-create it, so the encoder spends far fewer bits on grain. Saves a lot of space on grainy film and older anime. Turn it off if you see grain added to clean digital animation.",
   resumable:
-    "Encodes in pieces of about 4 minutes, cut at scene changes. Closing the app, a crash or a restart only loses the piece in progress. Leave it on unless you're comparing encodes.",
+    "Encodes in pieces: about 4 minutes for upscales, 10 for films encoded at their own size. Closing the app, a crash or a restart only loses the piece in progress. Leave it on unless you're comparing encodes.",
   vmaf:
     "After the encode, scores how close the new file is to its source (VMAF, 0–100; 95+ is visually the same). Only for files encoded at their own size: Anime AV1, Live action, 4K and HDR. Reads the whole file again, adding a few minutes.",
   testClip:
@@ -106,6 +112,13 @@ export const SETTINGS_HELP = {
   lossless: `What the Add and Rip sheets start with. ${ADD_HELP.lossless}`,
   parallelChunks:
     "How many pieces of an Anime AV1 job encode side by side. 2 or 3 can finish sooner on a CPU with many cores; compare the fps with 1 first. Upscales always run one piece at a time.",
+  defaultPreset:
+    "The AV1 encoder preset new Topaz upscales start with on this computer. Lower is slower, with smaller or better-looking files. The speed test below suggests one.",
+  speedTest:
+    "Times Proteus, the AV1 encoder and both together on this computer (about two minutes), then suggests a preset. The queue must be stopped.",
+  topazSetup:
+    "Downloads and installs the Windows version of Topaz Video AI 7.1.5 with the Wine it needs, then opens it so you can sign in. No root needed.",
+  topazSignIn: "Opens Topaz Video AI so you can sign in again. Close it when you're done.",
   makemkvInstall:
     "Downloads MakeMKV from makemkv.com and keeps it updated. Every download is checked against MakeMKV's signed hashes. You approve the install once.",
   makemkvCheck: "Reads the disc in the drive to see whether MakeMKV's trial or registration is still valid.",

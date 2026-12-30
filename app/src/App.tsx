@@ -91,6 +91,8 @@ export default function App() {
             profile: s?.lastProfile ?? "anime-topaz",
             original: s?.originalFile ?? "keep",
             dropLossless: s?.dropLossless ?? false,
+            preset: s?.defaultPreset,
+            proteusPresets: s?.proteusPresets,
           },
         });
       }

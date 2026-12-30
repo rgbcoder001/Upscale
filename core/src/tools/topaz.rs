@@ -91,6 +91,89 @@ fn find_wine(drive_c: &Path) -> Option<PathBuf> {
         .or_else(|| find_exe("wine", &[]))
 }
 
+/// `setup-topaz.sh`: next to the `scripts` folder in an installed app, in `resources/linux` in a
+/// checkout.
+pub fn setup_script() -> Option<PathBuf> {
+    let dir = super::find_scripts_dir()?;
+    let above = dir.parent()?;
+    ["setup-topaz.sh", "linux/setup-topaz.sh"]
+        .into_iter()
+        .map(|p| above.join(p))
+        .find(|p| p.is_file())
+}
+
+/// The last percentage in a piece of curl's progress bar (`####   45.3%`).
+fn progress_percent(text: &str) -> Option<u32> {
+    let bar = text.rsplit(['\r', '\n']).find(|p| p.ends_with('%'))?;
+    let n = bar.trim_end_matches('%').rsplit([' ', '#']).next()?;
+    n.parse::<f64>().ok().map(|p| p as u32)
+}
+
+/// Runs `setup-topaz.sh`: the whole setup, or only Topaz's window to sign in. `status` hears its
+/// steps. Ends when the user has closed Topaz.
+pub async fn run_setup(
+    script: &Path,
+    sign_in_only: bool,
+    control: &crate::pipeline::Control,
+    status: &(dyn Fn(&str) + Sync),
+) -> Result<()> {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+    let mut args = vec![script.as_os_str().to_owned()];
+    if sign_in_only {
+        args.push("--sign-in".into());
+    }
+    let group = crate::platform::ProcessGroup::new()?;
+    let mut child = crate::platform::command(Path::new("bash"), &args)
+        .env("UPSCALE_TOPAZ_ROOT", app_data_dir().join("topaz"))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()?;
+    group.add(&child)?;
+    let step = std::sync::Mutex::new(String::new());
+    let mut lines = BufReader::new(child.stdout.take().expect("piped")).lines();
+    let said = async {
+        while let Ok(Some(line)) = lines.next_line().await {
+            status(&line);
+            *step.lock().expect("step") = line;
+        }
+    };
+    let mut err = child.stderr.take().expect("piped");
+    let mut why = String::new();
+    let errors = async {
+        let mut buf = [0u8; 1024];
+        while let Ok(n @ 1..) = err.read(&mut buf).await {
+            let text = String::from_utf8_lossy(&buf[..n]).into_owned();
+            if let Some(p) = progress_percent(&text) {
+                status(&format!("{} {p}%", step.lock().expect("step")));
+            }
+            why.push_str(&text);
+        }
+    };
+    // Wine's background processes can keep both open after the script has ended
+    let ended = tokio::select! {
+        s = async {
+            tokio::select! {
+                s = child.wait() => s,
+                () = async { tokio::join!(said, errors); std::future::pending().await } => unreachable!(),
+            }
+        } => s?,
+        () = control.wait_cancelled() => {
+            group.kill();
+            let _ = child.wait().await;
+            return Err(Error::Tool("Stopped.".into()));
+        }
+    };
+    if ended.success() {
+        return Ok(());
+    }
+    let reason = why
+        .rsplit(['\r', '\n'])
+        .find_map(|l| l.strip_prefix("setup-topaz: "))
+        .unwrap_or("the setup stopped without saying why");
+    Err(Error::Tool(reason.to_string()))
+}
+
 /// Where Video AI puts the folder holding its ffmpeg (`TopazPath` overrides it).
 pub fn default_dir() -> Option<PathBuf> {
     if cfg!(target_os = "linux") {
@@ -484,6 +567,13 @@ mod tests {
         let (program, args) = t.command(vec!["-version".into()]);
         assert_eq!(program, Path::new("/p/drive_c/ffmpeg.exe"));
         assert_eq!(args, ["-version"]);
+    }
+
+    #[test]
+    fn reads_curls_progress() {
+        assert_eq!(progress_percent("\r####        45.3%"), Some(45));
+        assert_eq!(progress_percent("## 1.0%\r######### 99.9%"), Some(99));
+        assert_eq!(progress_percent("setup-topaz: wineboot failed\n"), None);
     }
 
     #[test]
