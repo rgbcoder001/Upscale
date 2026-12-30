@@ -67,6 +67,25 @@ describe("Rip sheet", () => {
     expect(screen.queryByRole("dialog", { name: "Rip disc" })).toBeNull();
   });
 
+  it("rips use the show's Proteus preset and this computer's AV1 preset", async () => {
+    enableDemo();
+    const settings = await api.settings();
+    vi.spyOn(api, "settings").mockResolvedValue({
+      ...settings!,
+      lastProfile: "anime-topaz",
+      defaultPreset: 4,
+      proteusPresets: [{ name: "show alpha", filter: "model=prob-4:noise=0" }],
+    });
+    render(<App />);
+    act(() => useQueue.getState().setPendingDisc(demoDisc));
+    const sheet = await screen.findByRole("dialog", { name: "Rip disc" });
+    await within(sheet).findByText(/Show Alpha S01E09-E10\.mkv/);
+    within(sheet).getByText("show alpha");
+    const start = vi.spyOn(api, "ripStart").mockResolvedValue(undefined);
+    fireEvent.click(within(sheet).getByRole("button", { name: /^Rip \d titles/ }));
+    expect(start.mock.calls[0][0].options).toMatchObject({ TopazFilter: "model=prob-4:noise=0", Preset: 4 });
+  });
+
   it("a title's episode number or file name can be changed when the disc is out of order", async () => {
     enableDemo();
     render(<App />);

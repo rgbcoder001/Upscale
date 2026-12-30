@@ -95,11 +95,13 @@ export function showName(path: string): string {
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
+export const presetNamed = (presets: ProteusPreset[], show: string) => presets.find((p) => same(p.name, show));
+
 /** The preset saved for the show these paths belong to, when they all belong to one. */
 export function presetFor(presets: ProteusPreset[], paths: string[]): ProteusPreset | undefined {
   const shows = paths.map(showName);
   if (shows.length === 0 || shows.some((s) => !same(s, shows[0]))) return undefined;
-  return presets.find((p) => same(p.name, shows[0]));
+  return presetNamed(presets, shows[0]);
 }
 
 /** `presets` with this one added, or replacing the one with its name. */
