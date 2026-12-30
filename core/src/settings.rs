@@ -59,6 +59,7 @@ pub const FILE_KEYS: &[&str] = &[
     "DefaultAudioLanguage",
     "DefaultSubtitleLanguage",
     "ResumableEncoding",
+    "PictureCheck",
     "DeleteSource",
     "ReplaceSource",
     "Vmaf",
@@ -184,6 +185,8 @@ pub struct Settings {
     /// Chunked encoding that survives a closed app. On by default since the A/B
     /// on 2026-10-28; encodes too short for two chunks are never chunked.
     pub resumable_encoding: bool,
+    /// Compare a few frames of every encode with its source ([`crate::picture`]).
+    pub picture_check: bool,
     /// Move the source to the Recycle Bin (Trash) once its finished file is checked. Off by
     /// default; test clips never delete.
     pub delete_source: bool,
@@ -252,6 +255,7 @@ impl Default for Settings {
             frames: 0,
             screenshots: 4,
             resumable_encoding: true,
+            picture_check: true,
             delete_source: false,
             vmaf: false,
             tracks_only: false,
@@ -419,6 +423,7 @@ impl Settings {
             "Frames" => self.frames = as_uint(v)? as u64,
             "Screenshots" => self.screenshots = as_uint(v)?,
             "ResumableEncoding" => self.resumable_encoding = as_bool(v)?,
+            "PictureCheck" => self.picture_check = as_bool(v)?,
             "DeleteSource" => self.delete_source = as_bool(v)?,
             "Vmaf" => self.vmaf = as_bool(v)?,
             "TracksOnly" => self.tracks_only = as_bool(v)?,

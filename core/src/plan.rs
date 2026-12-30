@@ -6,7 +6,7 @@ use regex::Regex;
 use serde::Serialize;
 
 use crate::analyze::{Analyzer, Crop};
-use crate::color::video_color;
+use crate::color::{VideoColor, video_color};
 use crate::files::VideoFile;
 use crate::probe::SourceInfo;
 use crate::settings::{Analysis, CropMode, IvtcSetting, Model, Resolved};
@@ -97,6 +97,11 @@ pub struct FilePlan {
 }
 
 impl FilePlan {
+    /// The colour the upscale route's encode is tagged with: the source's own HDR, else BT.709.
+    pub fn color(&self) -> VideoColor {
+        video_color(&self.src, is_hdr(&self.src))
+    }
+
     /// `L,R,T,B` for `analyze.py --crop`.
     pub fn crop_arg(&self) -> String {
         let c = self.crop.unwrap_or_default();
@@ -136,8 +141,16 @@ impl FilePlan {
     }
 }
 
-/// PQ (HDR10, HDR10+, Dolby Vision) or HLG. The upscalers and their prep work in SDR BT.709,
-/// so HDR sources below the target height are encoded at their own size with HandBrake.
+/// HDR that can be upscaled: HDR10 or HLG, whose metadata covers the whole film. Topaz only sees
+/// code values, so its output keeps the source's HDR curve and colours. The scene-by-scene
+/// metadata of Dolby Vision and HDR10+ can't come along, so those keep their own size.
+pub fn upscalable_hdr(src: &SourceInfo) -> bool {
+    is_hdr(src) && src.dv_profile.is_none() && !src.hdr10_plus
+}
+
+/// PQ (HDR10, HDR10+, Dolby Vision) or HLG. HDR below the target height is upscaled only by
+/// Topaz, and only when it's [`upscalable_hdr`]; the rest is encoded at its own size with
+/// HandBrake.
 pub fn is_hdr(src: &SourceInfo) -> bool {
     src.dv_profile.is_some()
         || src.hdr10_plus
@@ -222,7 +235,9 @@ pub fn plan_file(
         p.note = format!("{}p {}", src.height, src.codec);
         return p;
     }
-    let hdr_below = is_hdr(src) && src.height < target_h;
+    let hdr_below = is_hdr(src)
+        && src.height < target_h
+        && !(s.upscales() && s.use_topaz() && upscalable_hdr(src));
     if src.height >= target_h || s.handbrake_always() || hdr_below {
         let mut label = video_color(src, true).label.to_string();
         if let Some(dv) = src.dv_profile {
@@ -251,7 +266,10 @@ pub fn plan_file(
         return p;
     }
 
-    p.matrix_in = if !s.matrix.is_empty() {
+    p.matrix_in = if is_hdr(src) {
+        // "Already right": the script then passes HDR values through as they are
+        "709".into()
+    } else if !s.matrix.is_empty() {
         s.matrix.clone()
     } else {
         match src.matrix.as_deref().map(str::to_lowercase).as_deref() {
@@ -466,7 +484,7 @@ mod tests {
     }
 
     #[test]
-    fn hdr_below_the_target_height_keeps_its_size_and_hdr() {
+    fn hdr_below_the_target_height_stays_hdr() {
         let mut hdr = src(1920, 1080, "hevc", 23.976);
         hdr.transfer = Some("smpte2084".into());
         let letterbox = Crop {
@@ -475,9 +493,23 @@ mod tests {
             t: 140,
             b: 140,
         };
-        // Every upscaling profile, and Anime AV1, which wouldn't upscale but would tag SDR
-        for content in ["anime-topaz", "anime", "anime-av1", "cg"] {
+        // The Topaz profiles upscale HDR10 and keep it HDR
+        for content in ["anime-topaz", "cg"] {
             let r = resolved(json!({ "Content": content }));
+            let p = plan_file(&r, Model::Cugan, file(), hdr.clone(), &NoAnalysis);
+            assert_eq!((p.route, p.upscale), (Route::Upscale, true), "{content}");
+            assert_eq!((p.out_w, p.out_h), (3840, 2160));
+            assert_eq!(p.matrix_in, "709", "values pass through as they are");
+            assert_eq!(p.color().label, "HDR10");
+        }
+        // The built-in upscaler is SDR only, Anime AV1 would tag SDR, and "none" is a no
+        for o in [
+            json!({ "Content": "anime" }),
+            json!({ "Content": "anime-av1" }),
+            json!({ "Upscaler": "none" }),
+        ] {
+            let content = o.to_string();
+            let r = resolved(o);
             let p = plan_file(
                 &r,
                 Model::Cugan,
@@ -493,13 +525,17 @@ mod tests {
             assert_eq!((p.out_w, p.out_h), (1920, 800));
             assert_eq!(p.crop_label(), "letterbox L0 R0 T140 B140 -> 1920x800");
         }
-        // HLG and Dolby Vision count as HDR too; SDR still upscales
+        // HLG upscales too; Dolby Vision and HDR10+ describe every scene, which can't come along
         let mut hlg = src(1920, 1080, "hevc", 50.0);
         hlg.transfer = Some("arib-std-b67".into());
         let mut dv = src(1920, 1080, "hevc", 23.976);
         dv.dv_profile = Some(5);
-        let r = resolved(json!({}));
-        for s in [hlg, dv] {
+        let r = resolved(json!({ "Content": "anime-topaz" }));
+        let p = plan_file(&r, Model::Cugan, file(), hlg, &NoAnalysis);
+        assert_eq!((p.route, p.color().label), (Route::Upscale, "HLG"));
+        let mut plus = hdr.clone();
+        plus.hdr10_plus = true;
+        for s in [plus, dv] {
             assert_eq!(
                 plan_file(&r, Model::Cugan, file(), s, &NoAnalysis).route,
                 Route::Handbrake

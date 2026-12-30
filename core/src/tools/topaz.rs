@@ -42,8 +42,13 @@ impl Topaz {
         }
     }
 
+    /// The engine always logs, since its log is the only place that says it adds a watermark.
     pub fn env_os(&self) -> Vec<(OsString, OsString)> {
-        self.env.iter().map(|(k, v)| (k.into(), v.into())).collect()
+        self.env
+            .iter()
+            .map(|(k, v)| (k.into(), v.into()))
+            .chain([("TVAI_ALWAYS_LOG".into(), "1".into())])
+            .collect()
     }
 }
 
@@ -160,7 +165,7 @@ pub fn init_topaz(runner: &dyn Runner, dir: &Path, log: &dyn Log) -> Result<Topa
             ffmpeg.file_name().unwrap_or_default().to_string_lossy(),
             dir.display(),
             if cfg!(target_os = "linux") {
-                "Set it up with setup-topaz.sh (see the README)"
+                "Set it up in Settings → Topaz Video AI"
             } else {
                 "Install it there, set Upscaler to vs to use the built-in upscaler"
             }
@@ -188,7 +193,7 @@ pub fn init_topaz(runner: &dyn Runner, dir: &Path, log: &dyn Log) -> Result<Topa
     }
     let wine = match c_drive {
         Some(c) => Some(find_wine(c).ok_or_else(|| {
-            Error::Tool("Wine was not found, and Topaz Video AI needs it on Linux. Run setup-topaz.sh (see the README).".into())
+            Error::Tool("Wine was not found, and Topaz Video AI needs it on Linux. Set it up in Settings → Topaz Video AI.".into())
         })?),
         None => None,
     };
@@ -370,31 +375,39 @@ pub fn check_selftest(
     Ok(())
 }
 
-const NOT_SIGNED_IN: &str = "Topaz Video AI isn't signed in, so it would put a watermark on every video. \
-     Run setup-topaz.sh --sign-in, sign in with your Topaz account, then try again.";
+pub const NOT_SIGNED_IN: &str = if cfg!(target_os = "linux") {
+    "Topaz Video AI isn't signed in, so it would put a watermark on every video. \
+     Open it from Settings → Topaz Video AI, sign in with your Topaz account, then try again."
+} else {
+    "Topaz Video AI isn't signed in, so it would put a watermark on every video. \
+     Open Topaz Video AI, sign in with your Topaz account, then try again."
+};
 
 /// Whether the engine's log (`TVAI_ALWAYS_LOG`) says it watermarks the output.
-fn adds_watermark(log: &str) -> bool {
+pub fn adds_watermark(log: &str) -> bool {
     log.lines()
         .any(|l| l.contains("Adding watermark") || l.contains("Applying watermark"))
+}
+
+/// Whether a line is only there because of `TVAI_ALWAYS_LOG`: the engine's own running
+/// commentary, a couple of hundred lines per start.
+pub fn is_chatter(line: &str) -> bool {
+    line.contains(" INFO: ")
 }
 
 /// Upscales a short test pattern with the configured model, so a missing sign-in, model or
 /// GPU problem stops the batch up front with Topaz's own error.
 pub fn selftest(runner: &dyn Runner, topaz: &Topaz, filter: &str, log: &dyn Log) -> Result<()> {
     // Without a valid sign-in Topaz still succeeds, but stamps its watermark on every frame.
-    // Under Wine that's stopped here, before a batch is wasted on it.
-    let mut env = topaz.env_os();
-    if topaz.wine.is_some() {
-        if !topaz.signed_in {
-            return Err(Error::Tool(NOT_SIGNED_IN.into()));
-        }
-        env.push(("TVAI_ALWAYS_LOG".into(), "1".into()));
+    // That's stopped here, before a batch is wasted on it. The sign-in file is only looked for
+    // under Wine: elsewhere the Topaz app may keep it in another place.
+    if topaz.wine.is_some() && !topaz.signed_in {
+        return Err(Error::Tool(NOT_SIGNED_IN.into()));
     }
     let (program, args) = topaz.command(selftest_args(filter));
-    let out = runner.output_env(program, &args, &env)?;
+    let out = runner.output_env(program, &args, &topaz.env_os())?;
     check_selftest(out.status, &out.stdout, &out.stderr, filter)?;
-    if topaz.wine.is_some() && adds_watermark(&out.stderr) {
+    if adds_watermark(&out.stderr) {
         return Err(Error::Tool(NOT_SIGNED_IN.into()));
     }
     log.info(&format!(

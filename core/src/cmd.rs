@@ -177,6 +177,30 @@ pub fn vspipe_y4m_args(script_args: &[OsString], vpy: &Path) -> Vec<OsString> {
     a
 }
 
+/// [`vspipe_y4m_args`] for one frame.
+pub fn vspipe_frame_args(script_args: &[OsString], vpy: &Path, frame: u64) -> Vec<OsString> {
+    let n = frame.to_string();
+    let mut a = os(["--start", &n, "--end", &n]);
+    a.extend(vspipe_y4m_args(script_args, vpy));
+    a
+}
+
+/// ffprobe: the first video stream's frame rate, as a fraction.
+pub fn rate_args(file: &Path) -> Vec<OsString> {
+    let mut a = os([
+        "-v",
+        "error",
+        "-select_streams",
+        "v:0",
+        "-show_entries",
+        "stream=r_frame_rate",
+        "-of",
+        "csv=p=0",
+    ]);
+    a.push(file.into());
+    a
+}
+
 /// Topaz's ffmpeg: y4m in, `tvai_up` at the output size, y4m out.
 pub fn topaz_args(filter: &str, w: u32, h: u32) -> Vec<OsString> {
     os([
@@ -234,6 +258,12 @@ pub fn svt_app_args(s: &Settings, vc: &VideoColor, out: &Path) -> Vec<OsString> 
         a.push(format!("--{k}").into());
         a.push(v.into());
     }
+    // HDR10 mastering display and light levels
+    for extra in &vc.svt_extra {
+        let (k, v) = extra.split_once('=').unwrap_or((extra, ""));
+        a.push(format!("--{k}").into());
+        a.push(v.into());
+    }
     a.push("-b".into());
     a.push(out.into());
     a
@@ -271,8 +301,13 @@ pub fn ffmpeg_svt_args(s: &Settings, vc: &VideoColor, out: &Path) -> Vec<OsStrin
         "-colorspace".into(),
         vc.mat_name.clone(),
     ]);
-    if !s.svt_params.is_empty() {
-        a.extend(os(["-svtav1-params", &s.svt_params]));
+    let params: Vec<&str> = [s.svt_params.as_str()]
+        .into_iter()
+        .chain(vc.svt_extra.iter().map(String::as_str))
+        .filter(|x| !x.is_empty())
+        .collect();
+    if !params.is_empty() {
+        a.extend(os(["-svtav1-params", &params.join(":")]));
     }
     a.extend(os(["-y", "-f", "ivf"]));
     a.push(out.into());
@@ -377,17 +412,21 @@ pub fn keyframe_args(file: &Path) -> Vec<OsString> {
 /// Keyframe frame numbers from `keyframe_args` output (`pts,dts,flags` lines; VC-1 in MKV has
 /// no pts, so the dts is used then), sorted and unique.
 pub fn parse_keyframes(text: &str, fps: f64) -> Vec<u64> {
-    let mut frames: Vec<u64> = text
+    let packets: Vec<(f64, bool)> = text
         .lines()
         .filter_map(|l| {
             let mut f = l.split(',');
             let (pts, dts, flags) = (f.next()?, f.next()?, f.next()?);
-            if !flags.starts_with('K') {
-                return None;
-            }
             let t: f64 = pts.parse().or_else(|_| dts.parse()).ok()?;
-            Some((t * fps).round().max(0.0) as u64)
+            Some((t, flags.starts_with('K')))
         })
+        .collect();
+    // Some files start a few frames in
+    let first = packets.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+    let mut frames: Vec<u64> = packets
+        .iter()
+        .filter(|p| p.1)
+        .map(|p| ((p.0 - first) * fps).round().max(0.0) as u64)
         .filter(|f| *f > 0)
         .collect();
     frames.sort_unstable();
@@ -740,7 +779,8 @@ pub fn mkvmerge_args(
     (a, notes)
 }
 
-/// One comparison image: the source (cropped, scaled to the output size) left, the final file right.
+/// One comparison image: the source (cropped, scaled to the output size) left, the final file
+/// right. `hdr` is the transfer function of an HDR pair.
 #[allow(clippy::too_many_arguments)]
 pub fn compare_args(
     source: &Path,
@@ -752,6 +792,7 @@ pub fn compare_args(
     src_h: u32,
     out_w: u32,
     out_h: u32,
+    hdr: Option<&str>,
     png: &Path,
 ) -> Vec<OsString> {
     let crop_filter = crop.map_or(String::new(), |c| {
@@ -763,8 +804,15 @@ pub fn compare_args(
             c.t
         )
     });
+    // A PNG has no HDR: both sides are tone mapped the same way
+    let sdr = hdr.map_or(String::new(), |trc| {
+        format!(
+            "zscale=pin=bt2020:min=bt2020nc:tin={trc}:rin=tv:p=bt709:t=linear:npl=203,format=gbrpf32le,\
+             tonemap=hable:desat=0,zscale=t=bt709:m=gbr:r=pc,"
+        )
+    });
     let fc = format!(
-        "[0:v]{crop_filter}scale={out_w}:{out_h}:flags=lanczos,setsar=1,format=rgb24[a];[1:v]setsar=1,format=rgb24[b];[a][b]hstack=inputs=2"
+        "[0:v]{crop_filter}scale={out_w}:{out_h}:flags=lanczos,setsar=1,{sdr}format=rgb24[a];[1:v]setsar=1,{sdr}format=rgb24[b];[a][b]hstack=inputs=2"
     );
     let mut a = os(["-v", "error", "-y", "-ss", &fmt_inv(src_at, 3), "-i"]);
     a.push(source.into());
@@ -882,8 +930,10 @@ mod tests {
     #[test]
     fn keyframes_from_packets() {
         // Sample Movie's VC-1 has no pts; 600.725 s is frame 14403 at 23.976 fps
-        let text = "N/A,599.724000,K__\nN/A,599.765000,___\nN/A,600.725000,K__\n0.5,0.4,K__\n";
+        let text = "N/A,599.724000,K__\nN/A,599.765000,___\nN/A,600.725000,K__\n0.5,0.4,K__\n0.0,0.0,K__\n";
         assert_eq!(parse_keyframes(text, 24000.0 / 1001.0), [12, 14379, 14403]);
+        // A file whose video starts at 0.5 s: its second there is still frame 24
+        assert_eq!(parse_keyframes("0.5,0.4,K__\n1.5,1.4,K__\n", 24.0), [24]);
         let args: Vec<String> = keyframe_args(Path::new("/r/m.mkv"))
             .iter()
             .map(|a| a.to_string_lossy().into_owned())
@@ -1436,6 +1486,7 @@ mod tests {
                 1080,
                 2880,
                 2160,
+                None,
                 Path::new(r"compare\x_01.png")
             ))
         );

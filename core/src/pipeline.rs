@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use futures_util::{StreamExt, stream};
 use regex::Regex;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt};
 use tokio::sync::{mpsc, watch};
 
 use crate::batch::Batch;
@@ -23,6 +23,7 @@ use crate::color::video_color;
 use crate::disk::{GB, free_space, space_needed, temp_needed};
 use crate::event::{Event, Stage};
 use crate::log::Log;
+use crate::picture;
 use crate::plan::{FilePlan, Route};
 use crate::platform::{ProcessGroup, command, resume, suspend};
 use crate::process::Runner;
@@ -198,12 +199,20 @@ fn uses_chunks(s: &crate::settings::Settings, p: &FilePlan) -> bool {
     } else {
         (p.src.duration * fps) as u64
     };
-    // HandBrake stays in one piece (`chunked_handbrake` is unused for now): without a start
-    // point `--stop-at frame:N` gave N + 1 frames, which failed a VC-1 film's first piece, and
-    // no multi-piece join has been checked on a real encode
-    p.route == Route::Upscale
-        && s.resumable_encoding
-        && chunks::worth_chunking(frames, fps.max(1.0))
+    if !s.resumable_encoding {
+        return false;
+    }
+    match p.route {
+        Route::Upscale => chunks::worth_chunking(frames, fps.max(1.0)),
+        // Pieces are found by time, which needs a steady frame rate
+        Route::Handbrake => {
+            let average = source_rate(&p.src);
+            s.frames == 0
+                && (average / p.src.frame_rate.max(1.0) - 1.0).abs() < 0.001
+                && chunks::worth_chunking_of(frames, average, chunks::HANDBRAKE_TARGET_SECS)
+        }
+        _ => false,
+    }
 }
 
 /// Output name: the source name, plus `_test_<model>_<start>` for a test clip.
@@ -258,9 +267,20 @@ async fn run_capture(
     args: &[OsString],
     control: &Control,
 ) -> Result<(Option<i32>, String, String), JobError> {
+    let (code, out, err) = run_bytes(exe, args, Stdio::null(), control).await?;
+    Ok((code, String::from_utf8_lossy(&out).into_owned(), err))
+}
+
+/// [`run_capture`] with an input and stdout as bytes.
+async fn run_bytes(
+    exe: &Path,
+    args: &[OsString],
+    input: Stdio,
+    control: &Control,
+) -> Result<(Option<i32>, Vec<u8>, String), JobError> {
     let group = ProcessGroup::new()?;
     let child = command(exe, args)
-        .stdin(Stdio::null())
+        .stdin(input)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
@@ -268,7 +288,7 @@ async fn run_capture(
     tokio::select! {
         out = child.wait_with_output() => {
             let out = out?;
-            Ok((out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned()))
+            Ok((out.status.code(), out.stdout, String::from_utf8_lossy(&out.stderr).into_owned()))
         }
         _ = control.wait_cancelled() => { group.kill(); Err(JobError::Cancelled) }
     }
@@ -317,10 +337,55 @@ async fn format_duration(ffprobe: &Path, file: &Path, control: &Control) -> Resu
     Ok(out.trim().parse().unwrap_or(0.0))
 }
 
+/// Why a film couldn't be encoded in pieces.
+enum Pieces {
+    /// Something went wrong that would go wrong in one piece too.
+    Failed(String),
+    /// HandBrake's pieces don't line up with this source's frames.
+    DontFit(String),
+}
+
+/// What an encode's picture is compared with ([`RunEnv::check_picture`]).
+#[derive(Clone, Copy)]
+enum Reference<'a> {
+    /// The upscale script with these arguments: the frames the encode was made from.
+    Script(&'a [OsString]),
+    /// The source file itself, starting this many seconds in (HandBrake).
+    Source(f64),
+}
+
 /// Encoded packets in the first video stream.
 async fn count_frames(ffprobe: &Path, file: &Path, control: &Control) -> Result<u64, JobError> {
     let (_, out, _) = run_capture(ffprobe, &cmd::count_packets_args(file), control).await?;
     Ok(cmd::parse_packet_count(&out).unwrap_or(0))
+}
+
+/// The source's frame rate: the average when ffprobe has one.
+fn source_rate(src: &crate::probe::SourceInfo) -> f64 {
+    if src.avg_frame_rate > 0.0 {
+        src.avg_frame_rate
+    } else {
+        src.frame_rate
+    }
+}
+
+/// Where a HandBrake encode starts in the source, in seconds: 0 unless it's a test clip.
+fn handbrake_start(s: &crate::settings::Settings, p: &FilePlan) -> f64 {
+    if s.frames > 0 {
+        p.start.max(0) as f64 / source_rate(&p.src).max(1.0)
+    } else {
+        0.0
+    }
+}
+
+/// The first video stream's frame rate; 0 when ffprobe doesn't report one.
+async fn video_rate(ffprobe: &Path, file: &Path, control: &Control) -> Result<f64, JobError> {
+    let (_, out, _) = run_capture(ffprobe, &cmd::rate_args(file), control).await?;
+    Ok(out
+        .trim()
+        .split(',')
+        .find_map(parse_rational)
+        .unwrap_or(0.0))
 }
 
 /// Whether a frame count from the file's tags can be trusted: it must agree with the length
@@ -515,7 +580,7 @@ impl RunEnv<'_> {
             (true, topaz) => topaz,
             (false, _) => None,
         };
-        let vc = video_color(&p.src, false);
+        let vc = p.color();
         let enc = &self.tools.encoder;
         let enc_args = match enc.kind {
             EncoderKind::SvtApp => cmd::svt_app_args(s, &vc, video_out),
@@ -535,6 +600,7 @@ impl RunEnv<'_> {
         let vs_out = vspipe.stdout.take().expect("piped");
 
         let mut topaz_child = None;
+        let mut topaz_log = None;
         let producer: Box<dyn tokio::io::AsyncRead + Unpin + Send> = if let Some(topaz) = topaz {
             let args = cmd::topaz_args(&s.topaz_filter, p.out_w, p.out_h);
             ep.raw(&format!(
@@ -551,10 +617,11 @@ impl RunEnv<'_> {
                 .envs(topaz.env_os())
                 .stdin(stdin)
                 .stdout(Stdio::piped())
-                .stderr(ep.stdio()?)
+                .stderr(Stdio::piped())
                 .spawn()?;
             group.add(&child)?;
             let out = child.stdout.take().expect("piped");
+            topaz_log = child.stderr.take();
             topaz_child = Some(child);
             Box::new(out)
         } else {
@@ -586,6 +653,39 @@ impl RunEnv<'_> {
             video: video_out,
             emit: shared.is_none(),
         };
+        // A sign-in that runs out during a batch doesn't stop Topaz: it carries on with a
+        // watermark, and says so only in its log
+        let watermarked = AtomicBool::new(false);
+        let watch = async {
+            let Some(log) = topaz_log else { return };
+            let mut lines = tokio::io::BufReader::new(log).split(b'\n');
+            // Wine's own background processes can keep the log open after Topaz has gone
+            let over = async {
+                while !done.load(Ordering::Relaxed) {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                }
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            };
+            tokio::pin!(over);
+            loop {
+                let line = tokio::select! {
+                    line = lines.next_segment() => match line {
+                        Ok(Some(line)) => line,
+                        _ => return,
+                    },
+                    () = &mut over => return,
+                };
+                let line = String::from_utf8_lossy(&line);
+                if crate::tools::topaz::adds_watermark(&line)
+                    && !watermarked.swap(true, Ordering::Relaxed)
+                {
+                    ep.raw(&line);
+                    group.kill();
+                } else if !crate::tools::topaz::is_chatter(&line) {
+                    ep.raw(line.trim_end());
+                }
+            }
+        };
         let work = async {
             let pumped = pump(producer, enc_in, self.control.paused.subscribe(), frames).await;
             if let Err(e) = &pumped {
@@ -607,7 +707,12 @@ impl RunEnv<'_> {
             status
         };
         tokio::select! {
-            (status, ()) = async { tokio::join!(work, progress.tick(frames, &done, &stalled, &group)) } => {
+            (status, (), ()) = async { tokio::join!(work, progress.tick(frames, &done, &stalled, &group), watch) } => {
+                if watermarked.load(Ordering::Relaxed) {
+                    return Err(JobError::Io(std::io::Error::other(
+                        crate::tools::topaz::NOT_SIGNED_IN,
+                    )));
+                }
                 if stalled.load(Ordering::Relaxed) {
                     ep.raw("No new frame for too long: stopped.");
                     return Err(stall_error("The upscale"));
@@ -619,13 +724,13 @@ impl RunEnv<'_> {
     }
 
     /// 4K route: HandBrakeCLI, progress from its stdout.
-    /// HandBrake into `video_out`: the whole file, a test clip, or `range` (start frame,
-    /// frames) of a chunked encode, with progress over `span`.
+    /// HandBrake into `video_out`: the whole file, a test clip, or `range` (start, frames to ask
+    /// for, frames it covers) of a chunked encode, with progress over `span`.
     async fn handbrake_video(
         &self,
         p: &FilePlan,
         video_out: &Path,
-        range: Option<(cmd::HbStart, u64)>,
+        range: Option<(cmd::HbStart, u64, u64)>,
         span: Span,
         ep: &EpisodeLog<'_>,
     ) -> Result<Option<i32>, JobError> {
@@ -635,8 +740,10 @@ impl RunEnv<'_> {
             .handbrake
             .as_deref()
             .expect("HandBrakeCLI found before the encode");
-        let clip = range.or((s.frames > 0).then_some((cmd::HbStart::Frame(p.start), s.frames)));
-        let len = range.map_or(span.total, |(_, n)| n);
+        let clip = range
+            .map(|(at, ask, _)| (at, ask))
+            .or((s.frames > 0).then_some((cmd::HbStart::Frame(p.start), s.frames)));
+        let len = range.map_or(span.total, |(_, _, n)| n);
         if range.is_none() {
             ep.info("  Encoding with HandBrake ...");
         }
@@ -749,11 +856,7 @@ impl RunEnv<'_> {
             &self.control,
         )
         .await?;
-        let fps = if p.src.avg_frame_rate > 0.0 {
-            p.src.avg_frame_rate
-        } else {
-            p.src.frame_rate
-        };
+        let fps = source_rate(&p.src);
         if let Some(frames) = cmd::parse_frame_tag(&json)
             && plausible_frames(frames, p.src.duration, fps)
         {
@@ -765,6 +868,110 @@ impl RunEnv<'_> {
     }
 
     /// How many chunks of `p` to encode at once: the setting, on encode-only jobs (Anime AV1).
+    /// Compares a few frames of `video` (`frames` long at `fps`) with its source.
+    /// `Ok(Err(reason))` is a picture that doesn't match; `at` is where the video starts in the
+    /// whole file, for the message.
+    #[allow(clippy::too_many_arguments)]
+    async fn check_picture(
+        &self,
+        p: &FilePlan,
+        reference: Reference<'_>,
+        video: &Path,
+        frames: u64,
+        fps: f64,
+        at: f64,
+        ep: &EpisodeLog<'_>,
+    ) -> Result<Result<(), String>, JobError> {
+        if !self.batch.resolved.settings.picture_check || fps <= 0.0 {
+            return Ok(Ok(()));
+        }
+        let look = |n: u64| self.likeness(p, reference, video, n, fps);
+        let hint = "video file kept; Retry encodes this part again, or set \"PictureCheck\": false if the video looks right";
+        let mut looks = stream::iter(
+            picture::sample_frames(frames, fps)
+                .into_iter()
+                .map(|n| async move { (n, look(n).await) }),
+        )
+        .buffered(3);
+        let mut seen = Vec::new();
+        while let Some((n, l)) = looks.next().await {
+            let Some(l) = l? else { continue };
+            seen.push(l);
+            ep.raw(&format!(
+                "Picture check, frame {n}: difference {:.1} of 255, pattern {}",
+                l.diff,
+                l.pattern.map_or("flat".into(), |p| format!("{p:.3}"))
+            ));
+            if !l.is_bad() {
+                continue;
+            }
+            // Real only when the frames around it differ too
+            let mut bad = true;
+            for near in picture::nearby(n, frames, fps) {
+                bad &= look(near).await?.is_none_or(picture::Likeness::is_bad);
+            }
+            if bad {
+                let when = Duration::from_secs_f64(at + n as f64 / fps);
+                return Ok(Err(format!(
+                    "the picture doesn't match the source at {} ({hint})",
+                    hms(when)
+                )));
+            }
+        }
+        if seen.is_empty() && frames > 0 {
+            return Ok(Err(format!(
+                "no frame of the video could be compared with the source ({hint})"
+            )));
+        }
+        if picture::colours_off(&seen) {
+            return Ok(Err(format!("the colours don't match the source ({hint})")));
+        }
+        Ok(Ok(()))
+    }
+
+    /// How alike frame `n` of `video` and its source are. `None` when one can't be read.
+    async fn likeness(
+        &self,
+        p: &FilePlan,
+        reference: Reference<'_>,
+        video: &Path,
+        n: u64,
+        fps: f64,
+    ) -> Result<Option<picture::Likeness>, JobError> {
+        // Half a frame early, so rounding can't land on the next one
+        let secs = (n as f64 - 0.5).max(0.0) / fps;
+        let (args, input, mut script) = match reference {
+            Reference::Source(from) => (
+                picture::file_args(&p.file.path, from + secs, p.crop, video, secs),
+                Stdio::null(),
+                None,
+            ),
+            Reference::Script(script_args) => {
+                let prep = cmd::with_prep_mode(script_args);
+                let group = ProcessGroup::new()?;
+                let mut child = command(
+                    &self.tools.vspipe,
+                    &cmd::vspipe_frame_args(&prep, &self.vpy, n),
+                )
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()?;
+                group.add(&child)?;
+                let out = child.stdout.take().expect("piped").try_into()?;
+                (picture::stdin_args(video, secs), out, Some((child, group)))
+            }
+        };
+        let r = run_bytes(&self.tools.ffmpeg, &args, input, &self.control).await;
+        if let Some((child, group)) = script.as_mut() {
+            if r.is_err() {
+                group.kill();
+            }
+            let _ = child.wait().await;
+        }
+        Ok(picture::compare(&r?.1))
+    }
+
     /// An upscale keeps the GPU busy with one chunk; a second would only compete for it.
     fn chunks_at_once(&self, p: &FilePlan) -> u32 {
         let s = &self.batch.resolved.settings;
@@ -810,6 +1017,14 @@ impl RunEnv<'_> {
                 "frame count mismatch in chunk {}: expected {len}, got {got}",
                 i + 1
             )));
+        }
+        let fps = video_rate(&self.tools.ffprobe, &ivf, &self.control).await?;
+        let at = a as f64 / fps.max(1.0);
+        if let Err(why) = self
+            .check_picture(p, Reference::Script(&args), &ivf, len, fps, at, ep)
+            .await?
+        {
+            return Ok(Err(why));
         }
         work.mark_done(i, &ivf)?;
         Ok(Ok(()))
@@ -969,11 +1184,36 @@ impl RunEnv<'_> {
         ))
     }
 
-    /// Chunked HandBrake encode (Live action, 4K encode-only): pieces of about four minutes cut
-    /// at the source's keyframes, each `--start-at frame:N --stop-at frame:LEN` into its own MKV
-    /// with an exact frame count and a done marker, then joined with mkvmerge into
-    /// `video_out`. A restart continues with the first piece that isn't done.
-    /// `Ok(Err(reason))` is a failed job.
+    /// How many frames more than asked HandBrake gives for `--stop-at frame:N` from `start`. Its
+    /// versions differ by one, and so does starting at the very beginning; a wrong count would
+    /// only show after a ten-minute piece.
+    async fn handbrake_extra(
+        &self,
+        p: &FilePlan,
+        work: &WorkDir,
+        start: cmd::HbStart,
+        ep: &EpisodeLog<'_>,
+    ) -> Result<Option<i64>, JobError> {
+        const TRIAL: u64 = 12;
+        let mut quick = self.batch.resolved.settings.clone();
+        (quick.preset, quick.svt_params) = (12, String::new());
+        let out = work.0.join("trial.mkv");
+        let hb = self.tools.handbrake.as_deref().expect("found before");
+        let args = cmd::handbrake_args(&p.file.path, &out, &quick, p.crop, Some((start, TRIAL)));
+        let code = run_logged(hb, &args, ep, &self.control).await?;
+        let got = if code == Some(0) && out.is_file() {
+            count_frames(&self.tools.ffprobe, &out, &self.control).await?
+        } else {
+            0
+        };
+        let _ = std::fs::remove_file(&out);
+        Ok((got > 0).then(|| got as i64 - TRIAL as i64))
+    }
+
+    /// Chunked HandBrake encode (Live action, 4K encode-only): pieces of about ten minutes cut at
+    /// the source's keyframes, each into its own MKV with an exact frame count and a done
+    /// marker, then joined with mkvmerge into `video_out`. A restart continues with the first
+    /// piece that isn't done.
     async fn chunked_handbrake(
         &self,
         p: &FilePlan,
@@ -981,7 +1221,7 @@ impl RunEnv<'_> {
         base: &str,
         video_out: &Path,
         ep: &EpisodeLog<'_>,
-    ) -> Result<Result<(), String>, JobError> {
+    ) -> Result<Result<(), Pieces>, JobError> {
         let s = &self.batch.resolved.settings;
         let hb = self
             .tools
@@ -1003,7 +1243,7 @@ impl RunEnv<'_> {
             expected.to_string().as_bytes(),
         ]);
         let work = WorkDir::new(&self.temp_dir, base);
-        let fps = p.src.frame_rate.max(1.0);
+        let fps = source_rate(&p.src).max(1.0);
         let state = match work.load(&key) {
             Some(st) => {
                 ep.info(&format!(
@@ -1022,22 +1262,24 @@ impl RunEnv<'_> {
                     &self.control,
                 )
                 .await?;
-                // Keyframes in the encode's own numbering (a test clip starts part-way in)
-                let first = if s.frames > 0 {
-                    p.start.max(0) as u64
-                } else {
-                    0
-                };
                 let cuts: Vec<u64> = cmd::parse_keyframes(&out, fps)
                     .into_iter()
-                    .filter(|k| *k > first && *k < first + expected)
-                    .map(|k| k - first)
+                    .filter(|k| *k < expected)
                     .collect();
-                let ranges =
-                    chunks::plan_chunks_of(expected, fps, &cuts, chunks::HANDBRAKE_TARGET_SECS);
+                // Only keyframes will do: HandBrake starts exactly there
+                let ranges: Vec<(u64, u64)> =
+                    chunks::plan_chunks_of(expected, fps, &cuts, chunks::HANDBRAKE_TARGET_SECS)
+                        .iter()
+                        .map(|r| (r.start, r.end))
+                        .collect();
+                if ranges.iter().any(|r| r.0 > 0 && !cuts.contains(&r.0)) {
+                    return Ok(Err(Pieces::DontFit(
+                        "The source has too few keyframes to cut at".into(),
+                    )));
+                }
                 let st = ChunkState {
                     key,
-                    chunks: ranges.iter().map(|r| (r.start, r.end)).collect(),
+                    chunks: ranges,
                 };
                 work.reset(&st)?;
                 ep.info(&format!(
@@ -1051,14 +1293,21 @@ impl RunEnv<'_> {
 
         self.stage(&p.file.name, Stage::Video);
         ep.info("  Encoding with HandBrake ...");
-        let first = if s.frames > 0 { p.start } else { 0 };
         let n = state.chunks.len();
+        let start_of =
+            |a: u64| cmd::HbStart::Pts(if a == 0 { 0 } else { cmd::hb_start_pts(a, fps) });
+        // The first piece starts at the beginning, the others part-way in
+        let mut extra: [Option<i64>; 2] = [None, None];
         let (mut offset, mut size_offset) = (0u64, 0u64);
         for (i, &(a, b)) in state.chunks.iter().enumerate() {
             let piece = work.mkv(i);
             let len = b - a;
+            let last = i + 1 == n;
             if work.is_done(i) {
-                if self.chunk_intact(&work, i, &piece, len).await? {
+                // The last piece runs to the film's own end, a frame or two from the count
+                let whole = work.size_matches(i, &piece)
+                    && (last || self.chunk_intact(&work, i, &piece, len).await?);
+                if whole {
                     offset += len;
                     size_offset += std::fs::metadata(&piece).map(|m| m.len()).unwrap_or(0);
                     continue;
@@ -1078,29 +1327,48 @@ impl RunEnv<'_> {
                 chunk: Some((i as u32 + 1, n as u32)),
             };
             // Pieces start on keyframes, by timestamp so HandBrake seeks there instead of
-            // decoding the film up to them; a test clip's first piece starts where it starts
-            let at = (first.max(0) as u64) + a;
-            let start = if at == 0 {
-                cmd::HbStart::Pts(0)
+            // decoding the film up to them
+            let start = start_of(a);
+            let ask = if last {
+                // To the end, and well past it
+                len + 1000
             } else {
-                cmd::HbStart::Pts(cmd::hb_start_pts(at, fps))
+                let known = &mut extra[(i > 0) as usize];
+                if known.is_none() {
+                    *known = self.handbrake_extra(p, &work, start, ep).await?;
+                }
+                match *known {
+                    Some(e) if e.abs() <= 2 => len.saturating_add_signed(-e),
+                    _ => {
+                        return Ok(Err(Pieces::DontFit(
+                            "HandBrake can't cut this source to the frame".into(),
+                        )));
+                    }
+                }
             };
             let code = self
-                .handbrake_video(p, &piece, Some((start, len)), span, ep)
+                .handbrake_video(p, &piece, Some((start, ask, len)), span, ep)
                 .await?;
             if code != Some(0) || !piece.is_file() {
-                return Ok(Err(format!(
+                return Ok(Err(Pieces::Failed(format!(
                     "HandBrake exited with {} in chunk {} (details in the episode log)",
                     code.map_or("no exit code".into(), |c| c.to_string()),
                     i + 1
-                )));
+                ))));
             }
             let got = count_frames(&self.tools.ffprobe, &piece, &self.control).await?;
-            if got != len {
-                return Ok(Err(format!(
-                    "frame count mismatch in chunk {}: expected {len}, got {got} (set \"ResumableEncoding\": false to encode in one piece)",
+            if got.abs_diff(len) > if last { 2 } else { 0 } {
+                return Ok(Err(Pieces::DontFit(format!(
+                    "Chunk {} has {got} frames instead of {len}",
                     i + 1
-                )));
+                ))));
+            }
+            let at = a as f64 / fps;
+            if let Err(why) = self
+                .check_picture(p, Reference::Source(at), &piece, got, fps, at, ep)
+                .await?
+            {
+                return Ok(Err(Pieces::Failed(why)));
             }
             work.mark_done(i, &piece)?;
             offset += len;
@@ -1118,10 +1386,10 @@ impl RunEnv<'_> {
         )
         .await?;
         if code.is_none_or(|c| c >= 2) {
-            return Ok(Err(format!(
+            return Ok(Err(Pieces::Failed(format!(
                 "joining the chunks failed (mkvmerge exit {})",
                 code.map_or("?".into(), |c| c.to_string())
-            )));
+            ))));
         }
         Ok(Ok(()))
     }
@@ -1139,7 +1407,7 @@ impl RunEnv<'_> {
     ) -> Result<Result<(), String>, JobError> {
         let s = &self.batch.resolved.settings;
         let enc = &self.tools.encoder;
-        let vc = video_color(&p.src, false);
+        let vc = p.color();
         let enc_args = match enc.kind {
             EncoderKind::SvtApp => cmd::svt_app_args(s, &vc, Path::new("chunk.ivf")),
             EncoderKind::Ffmpeg => cmd::ffmpeg_svt_args(s, &vc, Path::new("chunk.ivf")),
@@ -1312,6 +1580,7 @@ impl RunEnv<'_> {
             0.0
         };
         let mut saved = 0;
+        let color = p.color();
         for i in 1..=s.screenshots {
             let t = out_dur * i as f64 / (s.screenshots + 1) as f64;
             let png = dir.join(format!("{base}_{i:02}.png"));
@@ -1325,6 +1594,7 @@ impl RunEnv<'_> {
                 p.src.height,
                 p.out_w,
                 p.out_h,
+                (color.label != "SDR").then_some(color.trc_name.as_str()),
                 &png,
             );
             // ffmpeg exits 0 without writing when the time is past the end of a file
@@ -1402,6 +1672,9 @@ impl RunEnv<'_> {
         let test_mode = s.frames > 0 && !tracks_only;
         let fail = |why: String| Ok(Outcome::Failed(why));
 
+        // What the picture check compares with, for an encode in one piece (chunks have had theirs)
+        let mut whole: Option<Vec<OsString>> = None;
+        let mut in_chunks = false;
         let (expected, enc_exit) = if tracks_only {
             ep.info(&format!(
                 "  Tracks only: the video ({}) is copied as it is; audio and subtitles are redone.",
@@ -1456,12 +1729,22 @@ impl RunEnv<'_> {
             };
             ep.info(&format!("  Expected frames: {expected}"));
             if uses_chunks(s, p) {
-                if let Err(why) = self
+                match self
                     .chunked_handbrake(p, expected, base, video_out, ep)
                     .await?
                 {
-                    return fail(why);
+                    Ok(()) => in_chunks = true,
+                    Err(Pieces::Failed(why)) => return fail(why),
+                    // Not every film can be cut to the frame: those are encoded as before
+                    Err(Pieces::DontFit(why)) => {
+                        ep.warn(&format!(
+                            "{why}. Encoding this film in one piece instead (it can't be resumed)."
+                        ));
+                        WorkDir::new(&self.temp_dir, base).remove();
+                    }
                 }
+            }
+            if in_chunks {
                 (expected, Some(0))
             } else {
                 self.stage(&p.file.name, Stage::Video);
@@ -1548,14 +1831,15 @@ impl RunEnv<'_> {
                 {
                     return fail(why);
                 }
+                in_chunks = true;
                 (expected, Some(0))
             } else {
                 self.stage(&p.file.name, Stage::Video);
-                (
-                    expected,
-                    self.upscale_video(p, &script_args, video_out, Span::whole(expected), ep, None)
-                        .await?,
-                )
+                let code = self
+                    .upscale_video(p, &script_args, video_out, Span::whole(expected), ep, None)
+                    .await?;
+                whole = Some(script_args);
+                (expected, code)
             }
         };
 
@@ -1590,11 +1874,7 @@ impl RunEnv<'_> {
             // HandBrake reads timestamps itself. With IVTC the rate can legitimately change, and
             // a mixed soft-telecine source has no single rate to compare with.
             if !passthrough && p.ivtc_mode == "off" {
-                let source = if p.src.avg_frame_rate > 0.0 {
-                    p.src.avg_frame_rate
-                } else {
-                    p.src.frame_rate
-                };
+                let source = source_rate(src);
                 let seconds =
                     format_duration(&self.tools.ffprobe, video_out, &self.control).await?;
                 if let Some(rate) = wrong_rate(actual, seconds, source) {
@@ -1603,9 +1883,31 @@ impl RunEnv<'_> {
                     ));
                 }
             }
+            if s.picture_check && !in_chunks {
+                let (reference, fps) = match &whole {
+                    Some(args) => (
+                        Reference::Script(args),
+                        video_rate(&self.tools.ffprobe, video_out, &self.control).await?,
+                    ),
+                    None => (Reference::Source(handbrake_start(s, p)), source_rate(src)),
+                };
+                if let Err(why) = self
+                    .check_picture(p, reference, video_out, actual, fps, 0.0, ep)
+                    .await?
+                {
+                    return fail(why);
+                }
+            }
+            if s.picture_check {
+                ep.info("  Picture checked against the source");
+            }
         }
 
-        let mut vc = video_color(src, false);
+        let mut vc = if passthrough || tracks_only {
+            video_color(src, false)
+        } else {
+            p.color()
+        };
         if let Some((w, h)) = p.display_dimensions() {
             // Non-square pixels kept (no upscale): tell players the display size
             vc.mkv_opts
@@ -1837,7 +2139,7 @@ impl RunEnv<'_> {
         // The chunks are in the finished file now
         WorkDir::new(&self.temp_dir, base).remove();
 
-        // ── 8. comparison screenshots (upscaled files; HDR sources would need tone mapping) ──
+        // ── 8. comparison screenshots (upscaled files) ──
         if !passthrough && !tracks_only {
             self.stage(&p.file.name, Stage::Compare);
             match self.save_comparisons(p, mkv, base, ep).await {
