@@ -104,9 +104,22 @@ pub fn list_gpus(runner: &dyn Runner) -> Vec<String> {
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
-        // Linux: lspci
-        let _ = runner;
-        Vec::new()
+        // -D ::03xx: display controllers (VGA, 3D)
+        let args: Vec<OsString> = ["-mm", "-d", "::03xx"].map(OsString::from).into();
+        let names = lines(runner, Path::new("lspci"), &args)
+            .iter()
+            .filter_map(|l| lspci_gpu_name(l))
+            .collect::<Vec<_>>();
+        if !names.is_empty() {
+            return names;
+        }
+        // Without pciutils: the NVIDIA driver lists its own cards
+        std::fs::read_dir("/proc/driver/nvidia/gpus")
+            .into_iter()
+            .flatten()
+            .filter_map(|e| std::fs::read_to_string(e.ok()?.path().join("information")).ok())
+            .filter_map(|t| nvidia_model(&t))
+            .collect()
     }
 }
 
@@ -128,6 +141,42 @@ pub fn mac_gpu_names(json: &str) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// `NVIDIA GeForce RTX 4070` from a line of `lspci -mm`:
+/// `01:00.0 "VGA compatible controller" "NVIDIA Corporation" "AD104 [GeForce RTX 4070]" …`.
+#[allow(dead_code)]
+fn lspci_gpu_name(line: &str) -> Option<String> {
+    let mut quoted = line.split('"').skip(1).step_by(2);
+    let (_class, vendor, device) = (quoted.next()?, quoted.next()?, quoted.next()?);
+    // The marketing name is in the brackets, when there is one
+    let name = device
+        .rsplit_once('[')
+        .map_or(device, |(_, n)| n.trim_end_matches(']'));
+    let brand = if vendor.contains("NVIDIA") {
+        "NVIDIA"
+    } else if vendor.contains("AMD") {
+        "AMD"
+    } else if vendor.contains("Intel") {
+        "Intel"
+    } else {
+        vendor
+    };
+    Some(format!("{brand} {name}"))
+}
+
+/// `Model:` from `/proc/driver/nvidia/gpus/<id>/information`.
+#[allow(dead_code)]
+fn nvidia_model(information: &str) -> Option<String> {
+    let model = information
+        .lines()
+        .find_map(|l| l.strip_prefix("Model:"))?
+        .trim();
+    Some(if model.starts_with("NVIDIA") {
+        model.to_string()
+    } else {
+        format!("NVIDIA {model}")
+    })
 }
 
 #[allow(dead_code)]
@@ -186,6 +235,24 @@ mod tests {
             Some("Intel UHD")
         );
         assert_eq!(pick_gpu(&[]), GpuChoice::default());
+    }
+
+    #[test]
+    fn linux_lspci() {
+        let lspci = [
+            r#"01:00.0 "VGA compatible controller" "NVIDIA Corporation" "AD104 [GeForce RTX 4070]" -ra1 "Example Vendor" "Device 0001""#,
+            r#"7a:00.0 "VGA compatible controller" "Advanced Micro Devices, Inc. [AMD/ATI]" "Granite Ridge [Radeon Graphics]" -rc1"#,
+        ];
+        let found: Vec<String> = lspci.iter().filter_map(|l| lspci_gpu_name(l)).collect();
+        assert_eq!(found, ["NVIDIA GeForce RTX 4070", "AMD Radeon Graphics"]);
+        let g = pick_gpu(&found);
+        assert!(g.nvidia);
+        assert_eq!(g.others, ["AMD Radeon Graphics"]);
+        assert_eq!(lspci_gpu_name("garbage"), None);
+        assert_eq!(
+            nvidia_model("Model: \t\t NVIDIA GeForce RTX 5090\nIRQ:   \t\t 189\n").as_deref(),
+            Some("NVIDIA GeForce RTX 5090")
+        );
     }
 
     #[test]

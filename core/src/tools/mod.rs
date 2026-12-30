@@ -23,6 +23,10 @@ use serde::Serialize;
 use crate::process::Runner;
 use crate::{Error, Result};
 
+/// Whether the app can download its own tools into the private folder here. macOS has no such
+/// builds, so it always uses Homebrew's.
+pub const PRIVATE_TOOLS: bool = cfg!(any(windows, target_os = "linux"));
+
 /// A three-part version (`4.2.0`), compared numerically.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize)]
 pub struct Version(pub u32, pub u32, pub u32);
@@ -201,10 +205,13 @@ pub fn winget_links() -> Option<PathBuf> {
     env_dir("LOCALAPPDATA", &["Microsoft", "WinGet", "Links"])
 }
 
-/// ` (install it with: winget install <id>)`, or the Homebrew formula outside Windows.
+/// ` (install it with: winget install <id>)`, the Homebrew formula on macOS, or a pointer to
+/// the distribution's package manager.
 pub(crate) fn install_hint(winget_id: &str, brew_formula: &str) -> String {
     if cfg!(windows) {
         format!(" (install it with: winget install {winget_id})")
+    } else if cfg!(target_os = "linux") {
+        format!(" (install {brew_formula} with your distribution's package manager)")
     } else {
         format!(" (install it with: brew install {brew_formula})")
     }
@@ -265,7 +272,7 @@ pub fn find_python(runner: &dyn Runner) -> Option<PathBuf> {
 
 /// The folder with `upscale.vpy` and `analyze.py`: `UPSCALE_SCRIPTS_DIR`, `scripts\` next to
 /// the executable (installed app), `Contents/Resources/scripts` (the macOS app bundle, whose
-/// executables are in `Contents/MacOS`), or `resources\scripts` above it (a dev build).
+/// executables are in `Contents/MacOS`), `../lib/Upscale/scripts` (Linux packages), or `resources\scripts` above it (a dev build).
 pub fn find_scripts_dir() -> Option<PathBuf> {
     let has_scripts = |d: &Path| d.join("analyze.py").is_file() && d.join("upscale.vpy").is_file();
     if let Some(dir) = std::env::var_os("UPSCALE_SCRIPTS_DIR").map(PathBuf::from) {
@@ -278,6 +285,9 @@ pub fn find_scripts_dir() -> Option<PathBuf> {
         exe_dir
             .parent()
             .map(|c| c.join("Resources").join("scripts")),
+        exe_dir
+            .parent()
+            .map(|c| c.join("lib").join("Upscale").join("scripts")),
     ];
     if let Some(dir) = installed.into_iter().flatten().find(|d| has_scripts(d)) {
         return Some(dir);

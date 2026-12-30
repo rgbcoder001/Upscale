@@ -27,8 +27,8 @@ use upscale_core::{Event, ProfileId};
 #[command(name = "upscale-cli", version = upscale_core::VERSION, about = "Upscale anime and CG to 4K AV1")]
 struct Cli {
     /// Use tools from PATH and install them with winget/pip system-wide (the script's way),
-    /// instead of the private tools folder. Always on outside Windows (Homebrew tools; the
-    /// private downloads are Windows builds).
+    /// instead of the private tools folder. Always on for macOS (Homebrew tools; there are no
+    /// private downloads for it).
     #[arg(long, global = true)]
     system_tools: bool,
     #[command(subcommand)]
@@ -697,7 +697,7 @@ fn ab(
 fn main() -> ExitCode {
     let cli = Cli::parse();
     SYSTEM_TOOLS.store(
-        cli.system_tools || !cfg!(windows),
+        cli.system_tools || !tools::PRIVATE_TOOLS,
         std::sync::atomic::Ordering::Relaxed,
     );
     let result = match &cli.command {

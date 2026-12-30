@@ -2,6 +2,27 @@
 
 Every Upscale release, newest first. Each section is the release's notes from `.github/release-notes/`, as shown on GitHub and in the app's update banner.
 
+## v0.14.0
+
+**Upscale now runs on Linux, with Topaz Proteus.** The Windows build of Topaz Video AI 7.1.5 runs under Wine, set up by one script. Anime (Topaz) now uses Proteus for every source.
+
+**Windows: ready.** **macOS (Apple Silicon): ready.** **Linux (x86_64): new.**
+
+#### Linux
+
+- **An AppImage and `upscale-cli`.** Upscale downloads its own FFmpeg, MKVToolNix, Python and VapourSynth, checked against SHA-256 and without root, as on Windows.
+- **Topaz through Wine.** Run `setup-topaz.sh` once: it downloads Topaz Video AI 7.1.5 and a Wine build, installs both in Upscale's own folder, and opens Topaz for you to sign in with your own licence.
+- **No watermarked encodes.** Topaz without a sign-in still runs but watermarks every frame, so Upscale stops with an error instead.
+- **Slower than on Windows.** Topaz runs through DirectML; its faster TensorRT engine doesn't start under this Wine.
+- **Not on Linux:** the vs-mlrt profile. MakeMKV (ripping) and HandBrakeCLI (4K sources) come from your distribution.
+
+The steps are in the [README](https://github.com/rgbcoder001/Upscale/blob/main/README.md#prerequisites-linux-x86_64).
+
+#### Proteus for every source
+
+- **Anime (Topaz) always uses Proteus**, SD included. The per-show choice from 0.13 (Real-ESRGAN for clean SD, Iris for poor SD) is off by default, also for jobs already in the queue, and the Add sheet's Upscaler menu is gone.
+- To get the per-show choice back for a job, put `{"AutoPick": true}` in its Advanced settings.
+
 ## v0.13.0
 
 **Better upscales for SD cartoons and anime, picked for you per show.** Upscale now checks two episodes of each show and chooses the upscaler that suits its source: Real-ESRGAN + waifu2x for clean DVDs, Topaz Iris for web rips, low-bitrate encodes and tape masters. SD and 720p sources go to 1080p.

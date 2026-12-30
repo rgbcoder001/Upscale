@@ -13,7 +13,6 @@ describe("editing a job's options", () => {
       { Content: "anime-topaz", TopazModel: "iris", Height: 1080 },
       { Content: "cg", TopazModel: "iris", TopazFilter: "model=iris-3:scale=0" },
       { Content: "anime-topaz", TopazModel: "proteus" },
-      // Proteus is CG's default: no field for it there
       { Content: "cg", TopazModel: "proteus" },
       { Content: "live", TracksOnly: true, ReplaceSource: true, DefaultSubtitleLanguage: "eng" },
       { Content: "live", TracksOnly: true, DropLossless: true },
@@ -65,7 +64,8 @@ describe("editing a job's options", () => {
     expect(buildOptions(formFromOptions({ Content: "anime", Height: 2160 }, "anime"))).toEqual({ Content: "anime", Height: 2160 });
     // The engine's per-show pick is dropped when a job is edited, so the show is looked at again
     expect(buildOptions(formFromOptions({ Content: "anime-topaz", Picked: "iris", PickNote: "low bitrate" }, "anime"))).toEqual({ Content: "anime-topaz" });
-    expect(formFromOptions({ Content: "anime-topaz" }, "anime").topazModel).toBe("auto");
+    // Topaz always means Proteus here; another model only through Advanced
+    expect(formFromOptions({ Content: "anime-topaz", TopazModel: "iris" }, "anime").advanced).toBe('{"TopazModel":"iris"}');
     // No output size for encode-only profiles
     expect(buildOptions({ ...formFromOptions({ Content: "anime-av1" }, "anime"), height: "1080" })).not.toHaveProperty("Height");
   });

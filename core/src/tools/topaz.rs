@@ -1,13 +1,16 @@
 //! Topaz Video AI 7.x for CG films (`Initialize-Topaz`, `Get-TopazChain`, `Test-Topaz`).
 //! Uses the ffmpeg that ships with Video AI 7.x and its `tvai_up` filter. The newer "Topaz
 //! Video" app (1.1+) removed this command-line ffmpeg, so stay on Video AI 7.x for this route.
+//!
+//! Topaz has no Linux version. There the Windows build runs under Wine, in a prefix of its own
+//! that `resources/linux/setup-topaz.sh` makes; only its ffmpeg is needed after signing in.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use super::{env_dir, exe};
+use super::{app_data_dir, env_dir, exe, find_exe};
 use crate::log::Log;
 use crate::process::Runner;
 use crate::{Error, Result};
@@ -22,9 +25,23 @@ pub struct Topaz {
     /// its own exports; a command-line run has to set them itself).
     pub env: Vec<(String, String)>,
     pub signed_in: bool,
+    /// Linux: the Wine that runs Topaz's Windows ffmpeg.
+    pub wine: Option<PathBuf>,
 }
 
 impl Topaz {
+    /// The program and arguments that run Topaz's ffmpeg with `args`.
+    pub fn command(&self, args: Vec<OsString>) -> (&Path, Vec<OsString>) {
+        match &self.wine {
+            Some(wine) => {
+                let mut all = vec![self.ffmpeg.clone().into_os_string()];
+                all.extend(args);
+                (wine, all)
+            }
+            None => (&self.ffmpeg, args),
+        }
+    }
+
     pub fn env_os(&self) -> Vec<(OsString, OsString)> {
         self.env.iter().map(|(k, v)| (k.into(), v.into())).collect()
     }
@@ -33,8 +50,47 @@ impl Topaz {
 /// The macOS app bundle; its command-line ffmpeg is in `Contents/MacOS`.
 const MAC_APP: &str = "/Applications/Topaz Video AI.app";
 
+/// Topaz's folder below a Wine prefix's `drive_c`.
+const IN_DRIVE_C: &str = "Program Files/Topaz Labs LLC/Topaz Video AI";
+
+/// The `drive_c` folder that `dir` is in: the prefix's C: drive.
+fn drive_c(dir: &Path) -> Option<&Path> {
+    dir.ancestors()
+        .find(|a| a.file_name().is_some_and(|n| n == "drive_c"))
+}
+
+/// A path as Windows programs in the prefix see it: `C:\…` below `drive_c`, else `Z:\…` (Wine
+/// maps Z: to the root folder).
+fn windows_path(path: &Path, drive_c: &Path) -> String {
+    let (drive, rest) = match path.strip_prefix(drive_c) {
+        Ok(rest) => ("C:\\", rest),
+        Err(_) => ("Z:\\", path.strip_prefix("/").unwrap_or(path)),
+    };
+    format!("{drive}{}", rest.to_string_lossy().replace('/', "\\"))
+}
+
+/// The Wine for the prefix `drive_c` belongs to: `UPSCALE_WINE`, the one `setup-topaz.sh` puts
+/// next to the prefix, the `/opt/wine-topaz` package, or the system's.
+fn find_wine(drive_c: &Path) -> Option<PathBuf> {
+    if let Some(wine) = std::env::var_os("UPSCALE_WINE").map(PathBuf::from) {
+        return wine.is_file().then_some(wine);
+    }
+    let beside = drive_c
+        .parent()
+        .and_then(Path::parent)
+        .map(|d| d.join("wine/bin/wine"));
+    beside
+        .into_iter()
+        .chain([PathBuf::from("/opt/wine-topaz/bin/wine")])
+        .find(|w| w.is_file())
+        .or_else(|| find_exe("wine", &[]))
+}
+
 /// Where Video AI puts the folder holding its ffmpeg (`TopazPath` overrides it).
 pub fn default_dir() -> Option<PathBuf> {
+    if cfg!(target_os = "linux") {
+        return Some(app_data_dir().join("topaz/prefix/drive_c").join(IN_DRIVE_C));
+    }
     if cfg!(target_os = "macos") {
         Some(Path::new(MAC_APP).join("Contents").join("MacOS"))
     } else {
@@ -44,7 +100,11 @@ pub fn default_dir() -> Option<PathBuf> {
 
 /// Topaz's ffmpeg in `dir`.
 pub fn ffmpeg_path(dir: &Path) -> PathBuf {
-    dir.join(exe("ffmpeg"))
+    if cfg!(target_os = "linux") {
+        dir.join("ffmpeg.exe")
+    } else {
+        dir.join(exe("ffmpeg"))
+    }
 }
 
 /// True when `dir` holds Topaz's ffmpeg.
@@ -55,6 +115,9 @@ pub fn is_installed(dir: &Path) -> bool {
 /// The models folder when `TVAI_MODEL_DIR` isn't set: `%ProgramData%\…\models` on Windows,
 /// `Contents/Resources/models` next to `Contents/MacOS` in the macOS bundle.
 fn default_models_dir(dir: &Path) -> Option<PathBuf> {
+    if cfg!(target_os = "linux") {
+        return drive_c(dir).map(|c| c.join("ProgramData/Topaz Labs LLC/Topaz Video AI/models"));
+    }
     if cfg!(target_os = "macos") {
         dir.parent().map(|c| c.join("Resources").join("models"))
     } else {
@@ -93,9 +156,14 @@ pub fn init_topaz(runner: &dyn Runner, dir: &Path, log: &dyn Log) -> Result<Topa
     if !ffmpeg.is_file() {
         return Err(Error::Tool(format!(
             "Topaz Video AI's {} was not found in '{}'. The Topaz profiles upscale with Topaz Video AI 7.x. \
-             Install it there, set \"TopazPath\" in upscale-settings.json, or set Upscaler to vs to use the built-in upscaler.",
-            exe("ffmpeg"),
-            dir.display()
+             {}, or set \"TopazPath\" in upscale-settings.json.",
+            ffmpeg.file_name().unwrap_or_default().to_string_lossy(),
+            dir.display(),
+            if cfg!(target_os = "linux") {
+                "Set it up with setup-topaz.sh (see the README)"
+            } else {
+                "Install it there, set Upscaler to vs to use the built-in upscaler"
+            }
         )));
     }
     let default_models = default_models_dir(dir).unwrap_or_default();
@@ -111,6 +179,19 @@ pub fn init_topaz(runner: &dyn Runner, dir: &Path, log: &dyn Log) -> Result<Topa
         let _ = std::fs::create_dir_all(&d);
         d
     });
+    let c_drive = drive_c(dir).filter(|_| cfg!(target_os = "linux"));
+    if cfg!(target_os = "linux") && c_drive.is_none() {
+        return Err(Error::Tool(format!(
+            "'{}' is not in a Wine prefix (there's no drive_c folder above it), so Topaz can't run from there.",
+            dir.display()
+        )));
+    }
+    let wine = match c_drive {
+        Some(c) => Some(find_wine(c).ok_or_else(|| {
+            Error::Tool("Wine was not found, and Topaz Video AI needs it on Linux. Run setup-topaz.sh (see the README).".into())
+        })?),
+        None => None,
+    };
     let signed_in = model_dir.join("auth.tpz").is_file();
     if !signed_in {
         log.warn(&format!(
@@ -118,20 +199,33 @@ pub fn init_topaz(runner: &dyn Runner, dir: &Path, log: &dyn Log) -> Result<Topa
             model_dir.display()
         ));
     }
+    let as_topaz_sees = |p: &Path| match c_drive {
+        Some(c) => windows_path(p, c),
+        None => p.to_string_lossy().into_owned(),
+    };
+    let mut env = vec![
+        ("TVAI_MODEL_DIR".into(), as_topaz_sees(&model_dir)),
+        ("TVAI_MODEL_DATA_DIR".into(), as_topaz_sees(&data_dir)),
+    ];
+    if let Some(prefix) = c_drive.and_then(Path::parent) {
+        env.extend([
+            ("WINEPREFIX".into(), prefix.to_string_lossy().into_owned()),
+            // Only Topaz's own messages in the logs, and no menu entries or .NET prompts
+            ("WINEDEBUG".into(), "-all".into()),
+            (
+                "WINEDLLOVERRIDES".into(),
+                "winemenubuilder.exe=d;mscoree=d;mshtml=d".into(),
+            ),
+            // The Vulkan renderer names the real graphics card, which Topaz looks up
+            ("WINE_D3D_CONFIG".into(), "renderer=vulkan".into()),
+        ]);
+    }
     Ok(Topaz {
         version: app_version(runner, dir).unwrap_or_else(|| "unknown version".into()),
         ffmpeg,
-        env: vec![
-            (
-                "TVAI_MODEL_DIR".into(),
-                model_dir.to_string_lossy().into_owned(),
-            ),
-            (
-                "TVAI_MODEL_DATA_DIR".into(),
-                data_dir.to_string_lossy().into_owned(),
-            ),
-        ],
+        env,
         signed_in,
+        wine,
     })
 }
 
@@ -151,7 +245,33 @@ fn app_version(runner: &dyn Runner, dir: &Path) -> Option<String> {
         let version = out.stdout.trim().to_string();
         return (out.success() && !version.is_empty()).then_some(version);
     }
+    if cfg!(target_os = "linux") {
+        return version_resource(&std::fs::read(dir.join("Topaz Video AI.exe")).ok()?);
+    }
     product_version(runner, &dir.join("Topaz Video AI.exe"))
+}
+
+/// ProductVersion from a Windows executable's version resource: the UTF-16 key, padding, then
+/// the UTF-16 value.
+fn version_resource(exe: &[u8]) -> Option<String> {
+    let key: Vec<u8> = "ProductVersion\0"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let at = exe.windows(key.len()).rposition(|w| w == key)? + key.len();
+    let value: String = exe[at..]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|b| u16::from_le_bytes(*b))
+        .skip_while(|c| *c == 0)
+        .take_while(|c| *c != 0)
+        .take(32)
+        .filter_map(|c| char::from_u32(c.into()))
+        .collect();
+    value
+        .starts_with(|c: char| c.is_ascii_digit())
+        .then_some(value)
 }
 
 /// A Windows executable's ProductVersion. The path goes in through an environment variable,
@@ -230,7 +350,9 @@ pub fn check_selftest(
         let tail: Vec<&str> = stderr
             .lines()
             .map(str::trim)
-            .filter(|l| !l.is_empty())
+            // Not the reason: the engine's own progress log, and Mesa probing under Wine
+            .filter(|l| !l.is_empty() && !l.contains(" INFO: ") && !l.contains("MESA-"))
+            .filter(|l| !l.starts_with("pci id for fd"))
             .collect();
         let reason = tail[tail.len().saturating_sub(3)..].join(" | ");
         return Err(Error::Tool(format!(
@@ -248,11 +370,33 @@ pub fn check_selftest(
     Ok(())
 }
 
+const NOT_SIGNED_IN: &str = "Topaz Video AI isn't signed in, so it would put a watermark on every video. \
+     Run setup-topaz.sh --sign-in, sign in with your Topaz account, then try again.";
+
+/// Whether the engine's log (`TVAI_ALWAYS_LOG`) says it watermarks the output.
+fn adds_watermark(log: &str) -> bool {
+    log.lines()
+        .any(|l| l.contains("Adding watermark") || l.contains("Applying watermark"))
+}
+
 /// Upscales a short test pattern with the configured model, so a missing sign-in, model or
 /// GPU problem stops the batch up front with Topaz's own error.
 pub fn selftest(runner: &dyn Runner, topaz: &Topaz, filter: &str, log: &dyn Log) -> Result<()> {
-    let out = runner.output_env(&topaz.ffmpeg, &selftest_args(filter), &topaz.env_os())?;
+    // Without a valid sign-in Topaz still succeeds, but stamps its watermark on every frame.
+    // Under Wine that's stopped here, before a batch is wasted on it.
+    let mut env = topaz.env_os();
+    if topaz.wine.is_some() {
+        if !topaz.signed_in {
+            return Err(Error::Tool(NOT_SIGNED_IN.into()));
+        }
+        env.push(("TVAI_ALWAYS_LOG".into(), "1".into()));
+    }
+    let (program, args) = topaz.command(selftest_args(filter));
+    let out = runner.output_env(program, &args, &env)?;
     check_selftest(out.status, &out.stdout, &out.stderr, filter)?;
+    if topaz.wine.is_some() && adds_watermark(&out.stderr) {
+        return Err(Error::Tool(NOT_SIGNED_IN.into()));
+    }
     log.info(&format!(
         "  Topaz self-test passed (Video AI {}, {})",
         topaz.version,
@@ -291,8 +435,61 @@ mod tests {
                 data.ends_with("Library/Application Support/Topaz Labs LLC/Topaz Video AI/models")
             );
         } else {
-            assert_eq!(data, models, "Windows keeps models and data together");
+            assert_eq!(
+                data, models,
+                "Windows (and Wine) keeps models and data together"
+            );
         }
+    }
+
+    #[test]
+    fn wine_paths() {
+        let dir = Path::new("/home/me/topaz/prefix/drive_c").join(IN_DRIVE_C);
+        let c = drive_c(&dir).unwrap();
+        assert_eq!(c, Path::new("/home/me/topaz/prefix/drive_c"));
+        assert_eq!(
+            windows_path(&c.join("ProgramData/Topaz Labs LLC"), c),
+            r"C:\ProgramData\Topaz Labs LLC"
+        );
+        assert_eq!(windows_path(Path::new("/mnt/models"), c), r"Z:\mnt\models");
+        assert_eq!(drive_c(Path::new("/opt/topaz")), None);
+    }
+
+    #[test]
+    fn wine_runs_the_windows_ffmpeg() {
+        let mut t = Topaz {
+            ffmpeg: "/p/drive_c/ffmpeg.exe".into(),
+            version: String::new(),
+            env: Vec::new(),
+            signed_in: true,
+            wine: Some("/w/wine".into()),
+        };
+        let (program, args) = t.command(vec!["-version".into()]);
+        assert_eq!(program, Path::new("/w/wine"));
+        assert_eq!(args, ["/p/drive_c/ffmpeg.exe", "-version"]);
+        t.wine = None;
+        let (program, args) = t.command(vec!["-version".into()]);
+        assert_eq!(program, Path::new("/p/drive_c/ffmpeg.exe"));
+        assert_eq!(args, ["-version"]);
+    }
+
+    #[test]
+    fn a_watermark_is_noticed() {
+        let log = "2026-12-30 16:37:30 316  INFO:  Adding watermark\n";
+        assert!(adds_watermark(log));
+        assert!(!adds_watermark(
+            "2026-12-30 16:37:44 316  INFO: Destroy calling watermark 316\n"
+        ));
+    }
+
+    #[test]
+    fn version_from_the_exe() {
+        let utf16 = |s: &str| -> Vec<u8> { s.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+        let mut exe = b"MZ....".to_vec();
+        exe.extend(utf16("ProductVersion\0\0"));
+        exe.extend(utf16("7.1.5\0next"));
+        assert_eq!(version_resource(&exe).as_deref(), Some("7.1.5"));
+        assert_eq!(version_resource(b"MZ"), None);
     }
 
     #[test]

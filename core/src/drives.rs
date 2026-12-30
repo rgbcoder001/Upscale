@@ -12,7 +12,8 @@ pub struct DiscVolume {
     pub path: PathBuf,
     /// The volume label (`SAMPLE_MOVIE`).
     pub label: String,
-    /// MakeMKV's source for the drive: `dev:/dev/rdisk8` (macOS), `dev:D:` (Windows).
+    /// MakeMKV's source for the drive: `dev:/dev/rdisk8` (macOS), `dev:D:` (Windows),
+    /// `dev:/dev/sr0` (Linux).
     pub source: String,
 }
 
@@ -55,8 +56,42 @@ fn is_optical_drive(_root: &Path) -> bool {
     true
 }
 
+/// Optical drives in `/proc/mounts`: (device, mount point). The kernel writes spaces, tabs and
+/// backslashes in paths as octal (`\040`).
+pub fn optical_mounts(mounts: &str) -> Vec<(String, PathBuf)> {
+    mounts
+        .lines()
+        .filter_map(|l| {
+            let mut fields = l.split(' ');
+            let (device, at) = (fields.next()?, fields.next()?);
+            let at = at
+                .replace("\\040", " ")
+                .replace("\\011", "\t")
+                .replace("\\134", "\\");
+            device
+                .starts_with("/dev/sr")
+                .then(|| (device.to_string(), PathBuf::from(at)))
+        })
+        .collect()
+}
+
 /// The video discs mounted right now.
 pub fn video_discs(runner: &dyn Runner) -> Vec<DiscVolume> {
+    if cfg!(target_os = "linux") {
+        let mounts = std::fs::read_to_string("/proc/mounts").unwrap_or_default();
+        return optical_mounts(&mounts)
+            .into_iter()
+            .filter(|(_, at)| is_video_disc(at))
+            .map(|(device, path)| DiscVolume {
+                label: path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| device.clone()),
+                source: format!("dev:{device}"),
+                path,
+            })
+            .collect();
+    }
     if cfg!(windows) {
         return ('D'..='Z')
             .map(|l| PathBuf::from(format!("{l}:\\")))
@@ -102,6 +137,23 @@ mod tests {
         assert_eq!(device_node(plist).as_deref(), Some("/dev/disk8"));
         assert_eq!(mac_source("/dev/disk8"), "dev:/dev/rdisk8");
         assert_eq!(device_node("<dict></dict>"), None);
+    }
+
+    #[test]
+    fn linux_optical_drives() {
+        let mounts =
+            "/dev/nvme0n1p2 / btrfs rw 0 0\n/dev/sr0 /run/media/me/SAMPLE\\040MOVIE udf ro 0 0\n";
+        assert_eq!(
+            optical_mounts(mounts),
+            [(
+                "/dev/sr0".to_string(),
+                PathBuf::from("/run/media/me/SAMPLE MOVIE")
+            )]
+        );
+        assert_eq!(
+            crate::rip::eject_device("dev:/dev/sr0").as_deref(),
+            Some("/dev/sr0")
+        );
     }
 
     #[test]

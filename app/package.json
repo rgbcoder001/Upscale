@@ -1,7 +1,7 @@
 {
   "name": "upscale-app",
   "private": true,
-  "version": "0.13.0",
+  "version": "0.14.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -11,7 +11,8 @@
     "test": "vitest run",
     "tauri": "tauri",
     "bundle": "tauri build --config src-tauri/tauri.release.conf.json",
-    "bundle:mac": "tauri build --config src-tauri/tauri.release.macos.conf.json"
+    "bundle:mac": "tauri build --config src-tauri/tauri.release.macos.conf.json",
+    "bundle:linux": "tauri build --config src-tauri/tauri.release.linux.conf.json"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

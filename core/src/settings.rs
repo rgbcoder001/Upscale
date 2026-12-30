@@ -131,8 +131,9 @@ pub struct Settings {
     pub topaz_filter: String,
     /// Picks the Topaz filter preset when `TopazFilter` isn't set.
     pub topaz_model: TopazModel,
-    /// Anime (Topaz) only: pick the upscaler per show from its files (see `pick.rs`). On by
-    /// default; off when the upscaler, Topaz model or filter, or vs-mlrt model is set.
+    /// Anime (Topaz) only: pick the upscaler per show from its files (see `pick.rs`). Off by
+    /// default, so every source gets Proteus; also off when the upscaler, Topaz model or filter,
+    /// or vs-mlrt model is set.
     pub auto_pick: bool,
     /// `AutoPick`'s result for this show, once its files have been looked at.
     pub picked: Option<Pick>,
@@ -217,7 +218,7 @@ impl Default for Settings {
             upscaler: Upscaler::Auto,
             topaz_filter: DEFAULT_TOPAZ_FILTER.into(),
             topaz_model: TopazModel::Proteus,
-            auto_pick: true,
+            auto_pick: false,
             picked: None,
             pick_note: String::new(),
             topaz_path: None,
@@ -312,7 +313,8 @@ impl Settings {
     }
 
     /// The Topaz folder holding its ffmpeg: the setting, else the platform default
-    /// (`%ProgramFiles%\Topaz Labs LLC\Topaz Video AI` on Windows).
+    /// (`%ProgramFiles%\Topaz Labs LLC\Topaz Video AI` on Windows, the same folder in the app's
+    /// own Wine prefix on Linux).
     pub fn topaz_dir(&self) -> Option<PathBuf> {
         self.topaz_path
             .clone()
@@ -755,8 +757,23 @@ mod tests {
 
     #[test]
     fn auto_pick_sets_the_upscaler_for_anime_topaz() {
-        let r = |v: Value| resolve(v.as_object().unwrap(), &[]).unwrap().settings;
-        // On by default for Anime (Topaz); nothing changes until a show has been looked at
+        let plain = |v: Value| resolve(v.as_object().unwrap(), &[]).unwrap().settings;
+        // Off by default: Proteus, also for a job queued with a pick by an older version
+        for opts in [
+            json!({}),
+            json!({ "Picked": "iris" }),
+            json!({ "Picked": "esrgan" }),
+        ] {
+            let s = plain(opts.clone());
+            assert!(!s.needs_pick() && s.use_topaz(), "{opts}");
+            assert_eq!(s.topaz_filter, DEFAULT_TOPAZ_FILTER, "{opts}");
+        }
+        let r = |v: Value| {
+            let mut o = v.as_object().unwrap().clone();
+            o.entry("AutoPick").or_insert(true.into());
+            resolve(&o, &[]).unwrap().settings
+        };
+        // Switched on, nothing changes until a show has been looked at
         let s = r(json!({}));
         assert!(s.needs_pick() && s.use_topaz());
         assert_eq!(s.topaz_filter, DEFAULT_TOPAZ_FILTER);
@@ -784,7 +801,7 @@ mod tests {
             assert_ne!(s.model, Some(Model::Esrgan), "{opts}");
         }
         let notes = resolve(
-            json!({ "Picked": "iris", "PickNote": "low bitrate" })
+            json!({ "AutoPick": true, "Picked": "iris", "PickNote": "low bitrate" })
                 .as_object()
                 .unwrap(),
             &[],

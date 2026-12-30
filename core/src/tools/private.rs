@@ -43,16 +43,24 @@ fn existing(p: PathBuf) -> Option<PathBuf> {
 }
 
 pub fn python_exe(tools: &Path) -> PathBuf {
-    tools.join("python").join(exe("python"))
+    let root = tools.join("python");
+    if cfg!(windows) {
+        root.join(exe("python"))
+    } else {
+        root.join("bin").join("python3")
+    }
 }
 
 /// The real vspipe inside the VapourSynth package. pip's `Scriptsspipe.exe` is a launcher
 /// with the Python path baked in, so it stops working when the tools folder moves.
 pub fn vspipe_exe(tools: &Path) -> PathBuf {
-    tools
-        .join("python")
-        .join("Lib")
-        .join("site-packages")
+    let root = tools.join("python");
+    let lib = if cfg!(windows) {
+        root.join("Lib")
+    } else {
+        root.join("lib").join("python3.12")
+    };
+    lib.join("site-packages")
         .join("vapoursynth")
         .join(exe("vspipe"))
 }
@@ -111,7 +119,11 @@ fn ensure_pinned(
         let file = inst.fetch(&pin.download())?;
         let staging = inst.tools_dir.join(format!("{name}.new"));
         let _ = std::fs::remove_dir_all(&staging);
-        inst.extract_zip(&file, &staging)?;
+        if pin.name.ends_with(".AppImage") {
+            extract_appimage(inst, &file, &staging, exe_name)?;
+        } else {
+            inst.extract_zip(&file, &staging)?;
+        }
         let unpacked = inner.map_or(staging.clone(), |d| staging.join(d));
         inst.replace_dir(&unpacked, &root)?;
         let _ = std::fs::remove_dir_all(&staging);
@@ -137,6 +149,51 @@ fn ensure_pinned(
     }
 }
 
+/// Unpacks an AppImage into `to` (running it as it is needs FUSE 2, which many distributions
+/// no longer install) and writes a launcher `to/<exe_name>` that runs the program inside with
+/// the libraries it was packed with.
+fn extract_appimage(inst: &Installer, image: &Path, to: &Path, exe_name: &str) -> Result<()> {
+    std::fs::create_dir_all(to)?;
+    set_executable(image)?;
+    // The runtime always unpacks into ./squashfs-root, hence `env -C`
+    let args: Vec<OsString> = vec![
+        "-C".into(),
+        to.into(),
+        image.into(),
+        "--appimage-extract".into(),
+    ];
+    let out = inst.runner.output(Path::new("/usr/bin/env"), &args)?;
+    if !out.success() || !to.join("squashfs-root/usr/bin").join(exe_name).is_file() {
+        return Err(Error::Tool(format!(
+            "Extracting {} failed: {}",
+            image.display(),
+            out.stderr.trim()
+        )));
+    }
+    let launcher = to.join(exe_name);
+    std::fs::write(&launcher, appimage_launcher(exe_name))?;
+    set_executable(&launcher)
+}
+
+/// Finds its own folder at run time, so the tools folder can be moved.
+fn appimage_launcher(exe_name: &str) -> String {
+    format!(
+        "#!/bin/sh\nroot=\"$(dirname \"$(readlink -f \"$0\")\")/squashfs-root/usr\"\n\
+         LD_LIBRARY_PATH=\"$root/lib\" exec \"$root/bin/{exe_name}\" \"$@\"\n"
+    )
+}
+
+fn set_executable(path: &Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))?;
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}
+
 /// `7zr.exe`, the standalone 7-Zip console extractor.
 pub fn init_7zr(inst: &Installer) -> Result<PathBuf> {
     let pin = &pins::SEVEN_ZIP;
@@ -155,7 +212,11 @@ pub fn init_7zr(inst: &Installer) -> Result<PathBuf> {
 /// Python 3.12 from python-build-standalone, in `<tools>\python`.
 pub fn init_python(inst: &Installer) -> Result<PathBuf> {
     // The archive holds a top-level python\ folder
-    let exe_name = exe("python");
+    let exe_name = if cfg!(windows) {
+        exe("python")
+    } else {
+        "python3".into()
+    };
     let python = ensure_pinned(
         inst,
         &pins::PYTHON,
@@ -174,14 +235,19 @@ fn numeric(v: &str) -> Option<Vec<u64>> {
     v.split('.').map(|p| p.parse().ok()).collect()
 }
 
-/// The newest Windows wheel of `json` (PyPI's `/pypi/<name>/json`): (version, sha256).
+/// The newest wheel for this OS (`linux`: manylinux, else Windows) of `json` (PyPI's `/pypi/<name>/json`): (version, sha256).
 /// Pre-releases (versions with letters) are skipped.
-pub fn pick_wheel(json: &Value) -> Option<(String, String)> {
+pub fn pick_wheel(json: &Value, linux: bool) -> Option<(String, String)> {
     let releases = json.get("releases")?.as_object()?;
     let wheel = |files: &Value| {
         files.as_array()?.iter().find_map(|f| {
             let name = f.get("filename")?.as_str()?;
-            let ok = name.ends_with("win_amd64.whl") || name.ends_with("-none-any.whl");
+            let native = if linux {
+                name.contains("manylinux") && name.ends_with("x86_64.whl")
+            } else {
+                name.ends_with("win_amd64.whl")
+            };
+            let ok = native || name.ends_with("-none-any.whl");
             ok.then(|| f.pointer("/digests/sha256")?.as_str().map(str::to_string))?
         })
     };
@@ -257,25 +323,48 @@ fn pip_install_pinned(
             tail.into_iter().rev().collect::<Vec<_>>().join(" | ")
         )));
     }
-    // VapourSynth installed through pip needs a one-time "vapoursynth config" (run through
-    // python -m, not the Scripts launcher, which breaks when the tools folder moves)
-    let _ = inst
-        .runner
-        .output(python, &["-m", "vapoursynth", "config"].map(OsString::from));
     Ok(())
+}
+
+/// Tells vspipe which Python to use. On Linux `vapoursynth config` can't work that out for
+/// python-build-standalone (its `python3` has libpython built in, and vspipe needs the shared
+/// one next to it), so the same code gets the path from here. It adds one entry for this tools
+/// folder to `~/.config/vapoursynth/vapoursynth.toml` and keeps the others.
+const LINUX_VS_CONFIG: &str = "\
+import pathlib, sys
+import vapoursynth._utils as u
+lib = pathlib.Path(sys.prefix, 'lib', 'libpython%d.%d.so.1.0' % sys.version_info[:2])
+u._find_python_symbol_path = lambda: lib
+u.vapoursynth_config()
+";
+
+/// VapourSynth installed through pip needs a one-time "vapoursynth config" (run through the
+/// interpreter, not the Scripts launcher, which breaks when the tools folder moves).
+fn configure_vapoursynth(inst: &Installer, python: &Path) {
+    let args = if cfg!(target_os = "linux") {
+        vec!["-c", LINUX_VS_CONFIG]
+    } else {
+        vec!["-m", "vapoursynth", "config"]
+    };
+    let args: Vec<OsString> = args.into_iter().map(OsString::from).collect();
+    let _ = inst.runner.output(python, &args);
 }
 
 /// VapourSynth and its plugins at their pinned versions ([`pins::VS_WHEELS`]).
 pub fn install_vapoursynth(inst: &Installer, python: &Path) -> Result<()> {
     debug_assert_eq!(pins::VS_WHEELS[0].version, VS_VERSION_PIN.to_string());
     if wheels_current(&installed_wheels(inst, python), pins::VS_WHEELS) {
+        // They may still not be set up here, e.g. after the tools folder was moved
+        configure_vapoursynth(inst, python);
         return Ok(());
     }
     let wheels: Vec<(String, String, String)> = pins::VS_WHEELS
         .iter()
         .map(|w| (w.name.into(), w.version.into(), w.sha256.into()))
         .collect();
-    pip_install_pinned(inst, python, &wheels)
+    pip_install_pinned(inst, python, &wheels)?;
+    configure_vapoursynth(inst, python);
+    Ok(())
 }
 
 /// The optional f3kdb deband plugin, newest release; true when one installed.
@@ -284,7 +373,7 @@ pub fn install_deband(inst: &Installer, python: &Path) -> bool {
         let newest = inst
             .http_json(&format!("https://pypi.org/pypi/{pkg}/json"))
             .ok()
-            .and_then(|json| pick_wheel(&json));
+            .and_then(|json| pick_wheel(&json, cfg!(target_os = "linux")));
         newest.is_some_and(|(version, sha)| {
             pip_install_pinned(inst, python, &[(pkg.to_string(), version, sha)]).is_ok()
         })
@@ -315,7 +404,7 @@ pub fn init_mkvtoolnix(inst: &Installer) -> Result<PathBuf> {
     )
 }
 
-/// HandBrakeCLI in `<tools>\handbrake`.
+/// HandBrakeCLI in `<tools>\handbrake` (Windows: there's no plain Linux build to download).
 pub fn init_handbrake(inst: &Installer) -> Result<PathBuf> {
     ensure_pinned(
         inst,
@@ -343,8 +432,8 @@ mod tests {
         let t = dir.path();
         // The executables' names on this OS (`ffmpeg.exe` on Windows, `ffmpeg` elsewhere)
         for f in [
-            format!("python/{}", exe("python")),
-            format!("python/Lib/site-packages/vapoursynth/{}", exe("vspipe")),
+            python_exe(Path::new("")).to_string_lossy().into_owned(),
+            vspipe_exe(Path::new("")).to_string_lossy().into_owned(),
             format!("ffmpeg/ffmpeg-n9.0/bin/{}", exe("ffmpeg")),
             format!("ffmpeg/ffmpeg-n9.0/bin/{}", exe("ffprobe")),
             format!("mkvtoolnix/mkvtoolnix/{}", exe("mkvmerge")),
@@ -375,6 +464,15 @@ mod tests {
     }
 
     #[test]
+    fn appimage_tools_run_with_their_own_libraries() {
+        assert_eq!(
+            appimage_launcher("mkvmerge"),
+            "#!/bin/sh\nroot=\"$(dirname \"$(readlink -f \"$0\")\")/squashfs-root/usr\"\n\
+             LD_LIBRARY_PATH=\"$root/lib\" exec \"$root/bin/mkvmerge\" \"$@\"\n"
+        );
+    }
+
+    #[test]
     fn wheels_and_requirements() {
         let file =
             |name: &str, sha: &str| json!({ "filename": name, "digests": { "sha256": sha } });
@@ -383,12 +481,18 @@ mod tests {
             "10.0": [file("f3kdb-10.0-py3-none-win_amd64.whl", "w10")],
             "11rc1": [file("f3kdb-11rc1-py3-none-win_amd64.whl", "x")] } });
         assert_eq!(
-            pick_wheel(&deband),
+            pick_wheel(&deband, false),
             Some(("10.0".into(), "w10".into())),
             "the newest numbered release, compared as numbers; pre-releases are skipped"
         );
         let sdist = json!({ "releases": { "1": [file("f3kdb-1.tar.gz", "src")] } });
-        assert_eq!(pick_wheel(&sdist), None, "a wheel, not the source");
+        assert_eq!(pick_wheel(&sdist, false), None, "a wheel, not the source");
+        assert_eq!(pick_wheel(&deband, true), None, "Windows wheels only");
+        let linux = json!({ "releases": { "9": [
+            file("neo_f3kdb-9-py3-none-win_amd64.whl", "win"),
+            file("neo_f3kdb-9-py3-none-manylinux_2_28_aarch64.whl", "arm"),
+            file("neo_f3kdb-9-py3-none-manylinux_2_28_x86_64.whl", "x64")] } });
+        assert_eq!(pick_wheel(&linux, true), Some(("9".into(), "x64".into())));
         assert_eq!(
             requirements(&[
                 ("vapoursynth".into(), "79".into(), "w79".into()),

@@ -27,6 +27,28 @@ Anime (Topaz) and Anime AV1 only; the vs-mlrt profile is Windows-only.
 - On macOS the app and CLI always use these tools from PATH (as with `--system-tools`); the private
   tools folder's downloads are Windows builds.
 
+## Prerequisites (Linux, x86_64)
+
+Anime (Topaz), CG and Anime AV1 only; the vs-mlrt profile is Windows-only.
+
+- To build: Rust stable via rustup, Node 22, pnpm 9 and WebKitGTK (Arch/CachyOS: `sudo pacman -S --needed base-devel webkit2gtk-4.1 librsvg patchelf`).
+- Upscale downloads its own FFmpeg, MKVToolNix, Python and VapourSynth into its tools folder, as on Windows. Only HandBrakeCLI (4K sources) and MakeMKV (ripping) come from your distribution: `sudo pacman -S handbrake-cli`, and `makemkv` from the AUR.
+
+### Topaz on Linux
+
+Topaz has no Linux version, so Upscale runs the command-line ffmpeg of the Windows build of Topaz Video AI 7.1.5 under Wine. Set it up once, with your own Topaz licence:
+
+```sh
+resources/linux/setup-topaz.sh             # download, install, then open Topaz to sign in
+resources/linux/setup-topaz.sh --sign-in   # sign in again later
+```
+
+It needs no root, checks both downloads against fixed SHA-256 hashes, and puts everything in `~/.local/share/com.upscale.app/topaz`. The Wine build is a third-party one, from [topaz-video-linux](https://github.com/HyperRamzey/topaz-video-linux).
+
+- **Signing in matters.** Without it Topaz still runs but watermarks every frame, so Upscale stops with an error instead.
+- **Speed:** Topaz runs on the graphics card through DirectML, not its faster TensorRT engine, which needs a CUDA check this Wine doesn't pass for 7.1.5. Expect a fraction of the Windows speed.
+- `UPSCALE_WINE` picks another Wine, and `TopazPath` another prefix (the folder with Topaz's `ffmpeg.exe`).
+
 ## Ripping discs
 
 Upscale can rip Blu-rays and DVDs with [MakeMKV](https://www.makemkv.com/), which it doesn't include. Ripping has only been run with a real drive on macOS so far.
@@ -81,13 +103,15 @@ against its SHA-256, with pip `--require-hashes` for the wheels. Nothing is inst
 Each Upscale release installs exact, tested versions (`core/src/tools/pins.rs`), so every
 computer on the same release has the same tools; new tool versions come with Upscale updates.
 MakeMKV is the exception and stays current. `--system-tools` (CLI) or
-Settings → "Use system tools" switches back to PATH, winget and your own Python.
+Settings → "Use system tools" switches back to PATH, winget and your own Python. On Linux the
+folder is `~/.local/share/com.upscale.app/tools`, without vs-mlrt, 7-Zip and HandBrakeCLI.
 
 ## Installer
 
 ```sh
 cd app && pnpm bundle        # Windows
 cd app && pnpm bundle:mac    # macOS: target/release/bundle/dmg/Upscale_<version>_aarch64.dmg (unsigned)
+cd app && pnpm bundle:linux  # Linux: target/release/bundle/appimage/Upscale_<version>_amd64.AppImage
 ```
 
 This builds the release CLI and the app, and writes `target\release\bundle\nsis\Upscale_<version>_x64-setup.exe`.
@@ -122,5 +146,5 @@ Releases happen only when you push a version tag; ordinary commits never build i
    git tag -a v0.2.0 -m "Upscale v0.2.0" && git push origin v0.2.0
    ```
 
-CI builds both installers, signs the update files, and publishes the release with `latest.json`.
+CI builds the installers, signs the update files, and publishes the release with `latest.json`.
 Running apps see it on their next start.

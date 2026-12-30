@@ -329,11 +329,14 @@ fn show_in_folder(path: PathBuf) -> CmdResult<()> {
         .skip(1)
         .find(|p| p.is_dir())
         .ok_or_else(|| err(format!("{} doesn't exist", path.display())))?;
-    tauri_plugin_opener::open_path(folder, None::<&str>).map_err(err)
+    open_path(folder.to_path_buf())
 }
 
 #[tauri::command(async)]
 fn open_path(path: PathBuf) -> CmdResult<()> {
+    #[cfg(target_os = "linux")]
+    return upscale_core::platform::open_path(&path).map_err(err);
+    #[cfg(not(target_os = "linux"))]
     tauri_plugin_opener::open_path(path, None::<&str>).map_err(err)
 }
 

@@ -52,12 +52,8 @@ export const ADD_HELP = {
     "Real-CUGAN's noise removal before upscaling. Auto measures each file's noise and picks a level. Light keeps more texture; Strong cleans noisy DVDs but can smooth fine lines.",
   native:
     "Many anime are drawn below 1080p and scaled up for Blu-ray. Auto finds that true resolution and works from it, which gives sharper lines. Off upscales the 1080p picture as it is.",
-  autoPick:
-    "Auto checks two episodes of each show (or the movie) and picks one upscaler for all of it: Real-ESRGAN + waifu2x for clean SD such as DVDs (Windows), Topaz Iris for web, tape and low-bitrate rips, Proteus for 720p and up. Tape-mastered shows go to Iris too. The plan says why.",
-  topazModel:
-    "Proteus is faithful and gentle: best for clean DVDs and HD. Iris cleans noisy, tape-sourced (VHS) and low-bitrate SD, such as old TV rips and web videos, and keeps line colours as drawn. Topaz tvai_up settings below replace this choice.",
   topaz:
-    "The Topaz upscaling filter, as tvai_up settings. Blank uses the Topaz model's preset with Upscale's tested settings. Only change it if you know Topaz's filter options.",
+    "The Topaz upscaling filter, as tvai_up settings. Blank uses Proteus with Upscale's tested settings. Only change it if you know Topaz's filter options.",
   defaultAudio:
     "Which audio track players pick first, as a language code (eng, jpn, …). Blank uses the profile's rule: anime picks English when it has more channels, else Japanese.",
   defaultSubtitles:
@@ -105,7 +101,7 @@ export const SETTINGS_HELP = {
   tempDir:
     "Working space for resumable encodes and temporary audio; a 4K film can need tens of GB. Blank uses this computer's local app data, never a shared drive.",
   systemTools:
-    "Uses tools from your PATH, winget and your own Python instead of the tools folder. Only for setups that already have them: the versions Upscale was tested with aren't used.",
+    "Uses tools from your PATH, your package manager and your own Python instead of the tools folder. Only for setups that already have them: the versions Upscale was tested with aren't used.",
   original: `What the Add sheet starts with for the original file. ${ADD_HELP.original}`,
   lossless: `What the Add and Rip sheets start with. ${ADD_HELP.lossless}`,
   parallelChunks:

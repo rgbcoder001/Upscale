@@ -198,7 +198,12 @@ fn ensure_private(inst: &Installer, needs: Needs) -> Result<ToolSet> {
         .and_then(|r| svt::latest_release(&r));
     log.info(&svt::encoder_log_line(&encoder, latest));
 
-    let handbrake = Some(private::init_handbrake(inst)?);
+    // Linux: the distribution's HandBrakeCLI, asked for when a 4K file needs it
+    let handbrake = if cfg!(windows) {
+        Some(private::init_handbrake(inst)?)
+    } else {
+        find_handbrake()
+    };
     log.info("  Tools ready.");
     Ok(ToolSet {
         ffmpeg,
@@ -337,7 +342,7 @@ fn ensure_system(inst: &Installer, needs: Needs) -> Result<ToolSet> {
 
     // SVT-AV1: the newest of SvtAv1EncApp, the BtbN FFmpeg build and the winget FFmpeg. On
     // macOS Homebrew's ffmpeg brings SvtAv1EncApp, which Update tools upgrades with it.
-    if inst.update && !cfg!(windows) {
+    if inst.update && cfg!(target_os = "macos") {
         inst.package(SVT_AV1, true)?;
     }
     let btbn = svt::init_btbn(inst);
@@ -550,7 +555,7 @@ pub fn inspect(
         )),
     }
 
-    let hb = if system {
+    let hb = if system || cfg!(target_os = "linux") {
         find_handbrake()
     } else {
         located.handbrake.clone()
@@ -596,6 +601,10 @@ pub fn inspect(
         path: None,
         note: gpu.log_line().trim_start_matches("GPU: ").to_string(),
     });
+    // The vs-mlrt backend; there is none on Linux
+    if cfg!(target_os = "linux") {
+        return (rows, encoder);
+    }
     rows.push(ToolStatus {
         name: "Backend".into(),
         ok: true,

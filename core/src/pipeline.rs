@@ -475,7 +475,7 @@ impl Progress<'_> {
                 fps: (fps * 100.0).round() / 100.0,
                 eta_seconds: (fps > 0.0 && total >= n).then(|| ((total - n) as f64 / fps) as u64),
                 projected_bytes: (n > 0 && size > 0)
-                    .then(|| (size as f64 * total as f64 / n as f64) as u64),
+                    .then_some((size as f64 * total as f64 / n as f64) as u64),
                 paused: self.control.is_paused(),
                 chunk,
             });
@@ -546,7 +546,8 @@ impl RunEnv<'_> {
             ));
             ep.info("  Upscaling with Topaz + encoding ...");
             let stdin: Stdio = vs_out.try_into()?;
-            let mut child = command(&topaz.ffmpeg, &args)
+            let (program, args) = topaz.command(args);
+            let mut child = command(program, &args)
                 .envs(topaz.env_os())
                 .stdin(stdin)
                 .stdout(Stdio::piped())
@@ -898,7 +899,7 @@ impl RunEnv<'_> {
                     eta_seconds: (fps > 0.0 && expected >= done)
                         .then(|| ((expected - done) as f64 / fps) as u64),
                     projected_bytes: (done > 0 && size > 0)
-                        .then(|| (size as f64 * expected as f64 / done as f64) as u64),
+                        .then_some((size as f64 * expected as f64 / done as f64) as u64),
                     paused: self.control.is_paused(),
                     chunk: Some((chunk, n as u32)),
                 });

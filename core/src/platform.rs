@@ -13,9 +13,81 @@ use tokio::process::{Child, Command};
 #[cfg(unix)]
 pub(crate) const BACKGROUND_NICE: i32 = 10;
 
+/// What has to change in a child's environment when Upscale runs from an AppImage, whose
+/// launcher points `LD_LIBRARY_PATH`, `PYTHONHOME`, `XDG_DATA_DIRS` and others at its own
+/// bundled libraries. Upscale's window needs those; a tool started with them loads the wrong
+/// libraries (VapourSynth's Python doesn't find its plugins). `None` removes the variable.
+/// Empty when not running from an AppImage.
+pub fn child_env() -> Vec<(OsString, Option<OsString>)> {
+    if !cfg!(target_os = "linux") {
+        return Vec::new();
+    }
+    match std::env::var("APPDIR") {
+        Ok(dir) if !dir.is_empty() => without_appdir(&dir, std::env::vars_os()),
+        _ => Vec::new(),
+    }
+}
+
+/// Takes the entries inside `appdir` out of every variable that has any.
+fn without_appdir(
+    appdir: &str,
+    vars: impl Iterator<Item = (OsString, OsString)>,
+) -> Vec<(OsString, Option<OsString>)> {
+    let appdir = appdir.trim_end_matches('/');
+    let inside = |entry: &str| {
+        entry
+            .strip_prefix(appdir)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    };
+    vars.filter_map(|(key, value)| {
+        if ["APPDIR", "APPIMAGE", "ARGV0", "OWD"]
+            .iter()
+            .any(|k| key == *k)
+        {
+            return Some((key, None));
+        }
+        let text = value.to_str()?;
+        if !text.split(':').any(inside) {
+            return None;
+        }
+        let kept: Vec<&str> = text
+            .split(':')
+            .filter(|e| !e.is_empty() && !inside(e))
+            .collect();
+        Some((key, (!kept.is_empty()).then(|| kept.join(":").into())))
+    })
+    .collect()
+}
+
+/// A plain `Command` with [`child_env`] applied.
+pub fn std_command(exe: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    let mut cmd = std::process::Command::new(exe);
+    for (key, value) in child_env() {
+        match value {
+            Some(v) => cmd.env(key, v),
+            None => cmd.env_remove(key),
+        };
+    }
+    cmd
+}
+
+/// Opens a file or folder in its default app (Linux only; elsewhere the app uses Tauri's opener,
+/// which would pass an AppImage's environment on).
+#[cfg(target_os = "linux")]
+pub fn open_path(path: &Path) -> std::io::Result<()> {
+    let mut child = std_command("xdg-open")
+        .arg(path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
 /// A tokio `Command` with the flags every pipeline child gets.
 pub fn command(exe: &Path, args: &[OsString]) -> Command {
-    let mut cmd = Command::new(exe);
+    let mut cmd = Command::from(std_command(exe));
     cmd.args(args).kill_on_drop(true);
     #[cfg(windows)]
     {
@@ -98,6 +170,10 @@ pub struct KeepAwake {
     /// macOS: `caffeinate -i -w <app pid>`, which also ends on its own if the app dies.
     #[cfg(target_os = "macos")]
     caffeinate: std::process::Child,
+    /// Linux: `systemd-inhibit` holding a sleep lock while `tail --pid` waits for the app, so
+    /// it too ends on its own.
+    #[cfg(target_os = "linux")]
+    inhibit: std::process::Child,
 }
 
 impl KeepAwake {
@@ -132,7 +208,29 @@ impl KeepAwake {
                 .ok()?;
             Some(Self { caffeinate })
         }
-        #[cfg(not(any(windows, target_os = "macos")))]
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::process::CommandExt;
+            let inhibit = std_command("systemd-inhibit")
+                .args([
+                    "--what=sleep:idle",
+                    "--who=Upscale",
+                    "--why=Encoding video",
+                    "--mode=block",
+                    "tail",
+                    &format!("--pid={}", std::process::id()),
+                    "-f",
+                    "/dev/null",
+                ])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .process_group(0)
+                .spawn()
+                .ok()?;
+            Some(Self { inhibit })
+        }
+        #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
         None
     }
 }
@@ -142,6 +240,16 @@ impl Drop for KeepAwake {
     fn drop(&mut self) {
         let _ = self.caffeinate.kill();
         let _ = self.caffeinate.wait();
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for KeepAwake {
+    fn drop(&mut self) {
+        // The group, so `tail` goes too
+        // SAFETY: a plain syscall on a child that hasn't been waited for yet.
+        unsafe { libc::killpg(self.inhibit.id() as i32, libc::SIGTERM) };
+        let _ = self.inhibit.wait();
     }
 }
 
@@ -313,7 +421,7 @@ pub fn process_alive(pid: u32) -> bool {
     }
 }
 
-/// Moves `path` to the Recycle Bin (Windows) or the Trash (macOS). On a drive without a
+/// Moves `path` to the Recycle Bin (Windows) or the Trash (macOS, and Linux through `gio`). On a drive without a
 /// Recycle Bin (e.g. a network share) Windows deletes the file for good.
 pub fn move_to_trash(path: &Path) -> std::io::Result<()> {
     let path = std::path::absolute(path)?;
@@ -351,6 +459,16 @@ pub fn move_to_trash(path: &Path) -> std::io::Result<()> {
                 "-e",
                 "end run",
             ])
+            .arg(&path)
+            .output()?;
+        if !out.status.success() {
+            return Err(std::io::Error::other(
+                String::from_utf8_lossy(&out.stderr).trim().to_string(),
+            ));
+        }
+    } else if cfg!(target_os = "linux") {
+        let out = std_command("gio")
+            .args(["trash", "--"])
             .arg(&path)
             .output()?;
         if !out.status.success() {
@@ -446,6 +564,31 @@ pub fn total_memory() -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn appimage_paths_are_kept_from_children() {
+        let vars = [
+            ("PYTHONHOME", "/tmp/.mount_UpX/usr/"),
+            ("PATH", "/tmp/.mount_UpX/usr/bin/:/usr/local/bin:/usr/bin"),
+            (
+                "LD_LIBRARY_PATH",
+                "/tmp/.mount_UpX/usr/lib/:/tmp/.mount_UpX/lib/:",
+            ),
+            ("APPIMAGE", "/home/u/Upscale.AppImage"),
+            ("HOME", "/home/u"),
+            ("OTHER", "/tmp/.mount_UpXY/lib"),
+        ];
+        let vars = vars.map(|(k, v)| (OsString::from(k), OsString::from(v)));
+        let got = without_appdir("/tmp/.mount_UpX", vars.into_iter());
+        let want = [
+            ("PYTHONHOME", None),
+            ("PATH", Some("/usr/local/bin:/usr/bin")),
+            ("LD_LIBRARY_PATH", None),
+            ("APPIMAGE", None),
+        ];
+        let want = want.map(|(k, v)| (OsString::from(k), v.map(OsString::from)));
+        assert_eq!(got, want);
+    }
 
     #[tokio::test]
     async fn killing_the_group_ends_its_processes() {
