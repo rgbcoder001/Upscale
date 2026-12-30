@@ -2,6 +2,34 @@
 
 Every Upscale release, newest first. Each section is the release's notes from `.github/release-notes/`, as shown on GitHub and in the app's update banner.
 
+## v0.15.0
+
+**Upscale now checks the picture of every encode, and gives you Proteus's real controls.** It also upscales HDR10, resumes films, times your computer and sets up Topaz on Linux from Settings.
+
+**Windows: ready.** **macOS (Apple Silicon): ready.** **Linux (x86_64): ready.**
+
+#### Proteus
+
+- **Sliders instead of a text field.** The Add sheet has Topaz's own controls: compression, detail, sharpening, noise, halos, anti-aliasing and how much of the original to keep.
+- **Presets.** Save settings under a name. A preset named like a show is picked by itself when you add that show.
+- **Compare on a frame.** Upscales one frame with up to three settings, about 10 seconds each, and switches between them in place.
+
+#### Checks
+
+- **The picture is compared with the source.** Until now Upscale checked the length and frame count, so a black or scrambled picture could pass. Sample frames of each chunk are now compared before it counts as done. For a video that looks right but is refused, put `{"PictureCheck": false}` in Advanced settings.
+- **Watermarks are watched for in every file**, not only in the self-test. If Topaz signs itself out during a batch, the encode stops within seconds.
+
+#### Encoding
+
+- **1080p HDR10 and HLG are upscaled to 4K with Topaz and stay HDR.** Dolby Vision and HDR10+ files are still encoded at their own size.
+- **Films resume.** Files encoded with HandBrake are now done in pieces of about 10 minutes, so closing the app or a crash loses only the piece in progress.
+- **Speed test** (Settings → Speed): times Proteus, AV1 and both together, and suggests an AV1 preset for this computer. Also `upscale-cli speed`.
+
+#### Setup
+
+- **Linux: Topaz is set up from Settings → Topaz Video AI.** No terminal needed. The same place opens Topaz to sign in again.
+- **The separate `upscale-cli` downloads work on their own.** They were missing their `scripts` folder. The Windows one is now a zip.
+
 ## v0.14.0
 
 **Upscale now runs on Linux, with Topaz Proteus.** The Windows build of Topaz Video AI 7.1.5 runs under Wine, set up by one script. Anime (Topaz) now uses Proteus for every source.

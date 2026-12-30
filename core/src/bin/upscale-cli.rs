@@ -125,6 +125,9 @@ enum Command {
         /// Skip the vs-mlrt and Topaz self-tests.
         #[arg(long)]
         no_selftest: bool,
+        /// With --update: leave out vs-mlrt (several GB; only the Anime profile needs it).
+        #[arg(long)]
+        no_mlrt: bool,
         /// With --update: install or update MakeMKV (for ripping). It isn't notarized by Apple;
         /// it's checked against MakeMKV's PGP-signed hashes. Without this, MakeMKV is only
         /// installed when approved in the app (Settings → Ripping).
@@ -276,6 +279,7 @@ fn tools(
     update: bool,
     tools_dir: Option<PathBuf>,
     no_selftest: bool,
+    no_mlrt: bool,
     install_makemkv: bool,
     set: &[String],
 ) -> Result<()> {
@@ -301,7 +305,7 @@ fn tools(
             &inst,
             Needs {
                 gpu: &gpu,
-                mlrt: tools::mlrt::AVAILABLE,
+                mlrt: tools::mlrt::AVAILABLE && !no_mlrt,
                 deband: settings.deband,
                 handbrake: true,
             },
@@ -779,12 +783,14 @@ fn main() -> ExitCode {
             update,
             tools_dir,
             no_selftest,
+            no_mlrt,
             install_makemkv,
             set,
         } => tools(
             *update,
             tools_dir.clone(),
             *no_selftest,
+            *no_mlrt,
             *install_makemkv,
             set,
         ),

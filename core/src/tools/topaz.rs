@@ -167,11 +167,21 @@ pub async fn run_setup(
     if ended.success() {
         return Ok(());
     }
-    let reason = why
-        .rsplit(['\r', '\n'])
-        .find_map(|l| l.strip_prefix("setup-topaz: "))
-        .unwrap_or("the setup stopped without saying why");
-    Err(Error::Tool(reason.to_string()))
+    Err(Error::Tool(setup_error(&why)))
+}
+
+/// Why the setup script stopped: its own message, or curl's when a download failed.
+fn setup_error(stderr: &str) -> String {
+    let last = |prefix: &str| {
+        stderr
+            .rsplit(['\r', '\n'])
+            .find_map(|l| l.strip_prefix(prefix))
+    };
+    match (last("setup-topaz: "), last("curl: ")) {
+        (Some(why), _) => why.to_string(),
+        (None, Some(why)) => format!("The download failed: {why}"),
+        (None, None) => "The setup stopped without saying why.".to_string(),
+    }
 }
 
 /// Where Video AI puts the folder holding its ffmpeg (`TopazPath` overrides it).
@@ -574,6 +584,20 @@ mod tests {
         assert_eq!(progress_percent("\r####        45.3%"), Some(45));
         assert_eq!(progress_percent("## 1.0%\r######### 99.9%"), Some(99));
         assert_eq!(progress_percent("setup-topaz: wineboot failed\n"), None);
+    }
+
+    #[test]
+    fn says_why_the_setup_stopped() {
+        let curl = "\r### 60.2%\ncurl: (6) Could not resolve host\n";
+        assert_eq!(
+            setup_error(curl),
+            "The download failed: (6) Could not resolve host"
+        );
+        assert_eq!(
+            setup_error("noise\nsetup-topaz: zstd is not installed\n"),
+            "zstd is not installed"
+        );
+        assert!(setup_error("").contains("without saying why"));
     }
 
     #[test]
