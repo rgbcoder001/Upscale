@@ -2,6 +2,18 @@
 
 Every Upscale release, newest first. Each section is the release's notes from `.github/release-notes/`, as shown on GitHub and in the app's update banner.
 
+## v0.16.1
+
+**Newer FFmpeg and SVT-AV1.** Files come out about 2% smaller at the same quality and speed. Nothing else changes from 0.16.0.
+
+**Windows: ready.** **macOS (Apple Silicon): ready.** **Linux (x86_64): ready.**
+
+#### Tools
+
+- **SVT-AV1 4.3.1**, with the fixes made since. Measured on three clips from open films at 720p, 1080p and 4K, with Upscale's own settings: about 2% smaller each time, with the same VMAF and XPSNR.
+- **FFmpeg 9.1, build of 31 December 2026**, with a month of fixes, some of them for reading HEVC and writing AV1.
+- They replace the old ones the next time tools are checked, when a batch starts or with Update tools. On macOS both come from Homebrew, as before.
+
 ## v0.16.0
 
 **Upscale now keeps Dolby Vision and HDR10+ through a 4K upscale, and can work by itself.** Pick a quality instead of a CRF, let a folder fill the queue, and see how long everything will take before you start.

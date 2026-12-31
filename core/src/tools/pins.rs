@@ -51,10 +51,10 @@ const PYTHON_WINDOWS: Pinned = Pinned {
 
 /// FFmpeg 9.1 with libsvtav1 4.3 (BtbN, the November 2026 month-end build).
 const FFMPEG_WINDOWS: Pinned = Pinned {
-    name: "ffmpeg-n9.1-7-gb19b76de55-win64-gpl-9.1.zip",
-    url: "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n9.1-7-gb19b76de55-win64-gpl-9.1.zip",
-    sha256: "9eed0a1d7afe36f2ecb44c03104a545c62ef87cc017f7d862ea18bffe0204a14",
-    size: 204_967_991,
+    name: "ffmpeg-n9.1-70-g8012bd6348-win64-gpl-9.1.zip",
+    url: "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-31-12-43/ffmpeg-n9.1-70-g8012bd6348-win64-gpl-9.1.zip",
+    sha256: "ba936c68e91db64e31774f1f01d91d205dbeb9f9832efd32d587ff6d71af009c",
+    size: 205_905_881,
 };
 
 /// MKVToolNix 103.0 portable.
@@ -270,10 +270,10 @@ const PYTHON_LINUX: Pinned = Pinned {
 };
 
 const FFMPEG_LINUX: Pinned = Pinned {
-    name: "ffmpeg-n9.1-7-gb19b76de55-linux64-gpl-9.1.tar.xz",
-    url: "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n9.1-7-gb19b76de55-linux64-gpl-9.1.tar.xz",
-    sha256: "1baa4ab43583a6c9882e7c7e61ed3bf16f8f09254c9a4265d616c30fe1fdf173",
-    size: 64_532_092,
+    name: "ffmpeg-n9.1-70-g8012bd6348-linux64-gpl-9.1.tar.xz",
+    url: "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-31-12-43/ffmpeg-n9.1-70-g8012bd6348-linux64-gpl-9.1.tar.xz",
+    sha256: "ccf33a202987e869a76ae369baf12e5d98d4f585086f460f8980ce51e51e9943",
+    size: 65_142_508,
 };
 
 /// An AppImage, unpacked on install. MKVToolNix publishes no hash for it: this is the file as
