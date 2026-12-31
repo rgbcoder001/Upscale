@@ -1021,6 +1021,11 @@ impl Engine {
         files: Vec<VideoFile>,
         options: Map<String, Value>,
     ) {
+        // Unit tests bring their own plans (`apply_plan`). This would install tools into the
+        // real tools folder of whoever runs them
+        if cfg!(test) {
+            return;
+        }
         let engine = self.clone();
         self.0.runtime.spawn_blocking(move || {
             let out_dir = engine.settings().output_dir;
