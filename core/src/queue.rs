@@ -1564,7 +1564,7 @@ impl Engine {
         self.0.data_dir.join("proteus-test")
     }
 
-    /// One frame of `file`, `at` (0-1) of the way in, planned with `options` as a job would be:
+    /// One frame or moment of `file`, `at` (0-1) of the way in, planned with `options` as a job would be:
     /// the source, then with each `tvai_up` filter.
     pub fn compare_proteus(
         &self,
@@ -1572,7 +1572,8 @@ impl Engine {
         options: &Map<String, Value>,
         filters: &[String],
         at: f64,
-    ) -> Result<Vec<PathBuf>> {
+        look: crate::trials::Look,
+    ) -> Result<crate::trials::Comparison> {
         self.trial(|set, missing, control| {
             if let Some(e) = missing {
                 return Err(e);
@@ -1585,7 +1586,7 @@ impl Engine {
             let runner = SystemRunner;
             let src = crate::probe::probe_source(&runner, &set.ffprobe, &file.path)?;
             let (start, frames) =
-                crate::trials::trial_clip((src.duration * src.frame_rate) as u64, at);
+                crate::trials::trial_clip((src.duration * src.frame_rate) as u64, at, look);
             let mut options = options.clone();
             options.insert("Start".into(), start.into());
             options.insert("Frames".into(), frames.into());
@@ -1613,7 +1614,7 @@ impl Engine {
             crate::trials::clear(&dir);
             let status = |s: &str| self.set_status(s);
             self.0.runtime.block_on(crate::trials::compare_filters(
-                set, &vpy, &batch, plan, filters, &dir, control, &status,
+                set, &vpy, &batch, plan, filters, look, &dir, control, &status,
             ))
         })
     }

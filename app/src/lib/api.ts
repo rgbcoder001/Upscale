@@ -138,6 +138,14 @@ export interface ProteusPreset {
   filter: string;
 }
 
+/** What a comparison shows: a whole frame, or a moment of the part around x, y (0-1). */
+export type Look = { kind: "frame" } | { kind: "clip"; x: number; y: number };
+
+export interface Comparison {
+  fps: number;
+  pictures: string[][];
+}
+
 /** Frames per second from 1080p to 4K (core/src/trials.rs). */
 export interface SpeedReport {
   proteus: number | null;
@@ -325,9 +333,9 @@ export const api = {
   toolsUpdate: () => call<string[]>("tools_update", undefined, []),
   /** With a video, or null for a generated picture. */
   speedTest: (source: string | null) => call<SpeedReport | null>("speed_test", { source }, null),
-  /** The source's frame, then one per filter, as image paths. */
-  proteusCompare: (path: string, options: Record<string, unknown>, filters: string[], at: number) =>
-    call<string[]>("proteus_compare", { path, options, filters, at }, []),
+  /** The source, then one per filter, as image paths: one frame each, or a clip's frames. */
+  proteusCompare: (path: string, options: Record<string, unknown>, filters: string[], at: number, look: Look) =>
+    call<Comparison>("proteus_compare", { path, options, filters, at, look }, { fps: 24, pictures: [] }),
   /** Stops the speed test, comparison or Topaz setup. */
   trialCancel: () => call("trial_cancel", undefined, undefined),
   topazSetup: (signInOnly: boolean) => call("topaz_setup", { signInOnly }, undefined),

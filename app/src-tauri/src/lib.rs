@@ -200,7 +200,7 @@ async fn speed_test(
     long(engine, move |e| e.speed_test(source.as_deref())).await
 }
 
-/// One frame with each filter, as pictures the window may load.
+/// One frame, or a moment, with each filter, as pictures the window may load.
 #[tauri::command]
 async fn proteus_compare(
     app: tauri::AppHandle,
@@ -209,12 +209,13 @@ async fn proteus_compare(
     options: Map<String, Value>,
     filters: Vec<String>,
     at: f64,
-) -> CmdResult<Vec<PathBuf>> {
+    look: upscale_core::trials::Look,
+) -> CmdResult<upscale_core::trials::Comparison> {
     let _ = app
         .asset_protocol_scope()
         .allow_directory(engine.trial_dir(), false);
     long(engine, move |e| {
-        e.compare_proteus(&path, &options, &filters, at)
+        e.compare_proteus(&path, &options, &filters, at, look)
     })
     .await
 }

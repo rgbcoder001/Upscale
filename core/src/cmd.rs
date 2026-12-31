@@ -818,6 +818,33 @@ pub fn still_args(frame: u64, w: u32, h: u32, hdr: Option<&str>, png: &Path) -> 
     a
 }
 
+/// `frames` frames from `from` on of a y4m stream from stdin, as JPEGs named by `files`
+/// (`…%03d.jpg`): the part `(x, y, w, h)` of the `size` picture.
+pub fn clip_args(
+    (from, frames): (u64, u64),
+    (w, h): (u32, u32),
+    (cx, cy, cw, ch): (u32, u32, u32, u32),
+    hdr: Option<&str>,
+    files: &Path,
+) -> Vec<OsString> {
+    let color = if hdr.is_some() {
+        tone_map(hdr)
+    } else {
+        "scale=in_color_matrix=bt709:in_range=tv:flags=accurate_rnd+full_chroma_int,".into()
+    };
+    // JPEG is always full-range BT.601
+    let vf = format!(
+        "select=gte(n\\,{from}),scale={w}:{h}:flags=lanczos,crop={cw}:{ch}:{cx}:{cy},setsar=1,\
+         {color}format=rgb24,scale=out_color_matrix=bt601:out_range=pc,format=yuvj444p"
+    );
+    let mut a = os(["-v", "error", "-f", "yuv4mpegpipe", "-i", "-", "-vf", &vf]);
+    a.extend(os(["-fps_mode", "passthrough", "-frames:v"]));
+    a.push(frames.to_string().into());
+    a.extend(os(["-q:v", "2", "-start_number", "0", "-y"]));
+    a.push(files.into());
+    a
+}
+
 /// One comparison image: the source (cropped, scaled to the output size) left, the final file
 /// right. `hdr` is the transfer function of an HDR pair.
 #[allow(clippy::too_many_arguments)]

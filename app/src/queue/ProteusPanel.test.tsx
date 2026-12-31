@@ -42,15 +42,32 @@ describe("Proteus in the Add sheet", () => {
   });
 
   it("compares settings on a frame and uses the one picked", async () => {
-    const compare = vi.spyOn(api, "proteusCompare").mockResolvedValue(["/p/0.png", "/p/1.png", "/p/2.png"]);
+    const compare = vi.spyOn(api, "proteusCompare").mockResolvedValue({ fps: 24, pictures: [["/p/0.png"], ["/p/1.png"], ["/p/2.png"]] });
     open();
     fireEvent.click(screen.getByRole("button", { name: /Options/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Compare on a frame" }));
+    fireEvent.click(screen.getByRole("button", { name: "Compare settings ..." }));
     fireEvent.click(screen.getByRole("button", { name: "Make pictures" }));
     fireEvent.click(await screen.findByRole("tab", { name: "Gentler" }));
     expect(compare.mock.calls[0].slice(0, 2)).toEqual([path, { Content: "anime-topaz" }]);
     expect(compare.mock.calls[0][2][0]).toBe(DEFAULT_FILTER);
     fireEvent.click(screen.getByRole("button", { name: /Use "Gentler"/ }));
     expect((await added()).TopazFilter).toContain("noise=0.38:details=0.38");
+  });
+
+  it("compares movement in a part of the picture", async () => {
+    const clip = (n: number) => [`/p/${n}-000.jpg`, `/p/${n}-001.jpg`, `/p/${n}-002.jpg`];
+    const compare = vi.spyOn(api, "proteusCompare").mockResolvedValue({ fps: 24, pictures: [clip(0), clip(1), clip(2)] });
+    open();
+    fireEvent.click(screen.getByRole("button", { name: /Options/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Compare settings ..." }));
+    fireEvent.change(screen.getByLabelText("Show"), { target: { value: "2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Make pictures" }));
+    await screen.findByRole("img", { name: "These settings" });
+    expect(compare.mock.calls[0][4]).toEqual({ kind: "clip", x: 1, y: 0 });
+    fireEvent.change(screen.getByLabelText("Frame"), { target: { value: "2" } });
+    screen.getByText("3 of 3");
+    screen.getByRole("button", { name: "Play" });
+    fireEvent.click(screen.getByRole("tab", { name: "Gentler" }));
+    screen.getByText("3 of 3");
   });
 });

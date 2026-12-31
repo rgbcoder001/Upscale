@@ -57,7 +57,7 @@ export const ADD_HELP = {
   proteusPreset:
     "Settings you saved, or Upscale's own. A preset named like a show is picked by itself when you add that show.",
   proteusCompare:
-    "Upscales one frame of this video with up to three settings, so you can pick by eye before committing hours. The queue must be stopped.",
+    "Upscales one frame, or a second and a half of movement, with up to three settings, so you can pick by eye before committing hours. The queue must be stopped.",
   proteusEstimate:
     "On: Topaz measures the picture and the sliders push its result up or down. Off: the sliders are the exact strengths, the same for every scene.",
   defaultAudio:

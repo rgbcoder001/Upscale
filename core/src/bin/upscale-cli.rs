@@ -19,7 +19,7 @@ use upscale_core::report::render_plan;
 use upscale_core::settings::{find_settings_files, settings_dir};
 use upscale_core::settings::{parse_option, resolve};
 use upscale_core::tools::install::Installer;
-use upscale_core::tools::set::{Needs, ToolStatus};
+use upscale_core::tools::set::{Needs, ToolSet, ToolStatus};
 use upscale_core::tools::{self, default_tools_dir, find_scripts_dir};
 use upscale_core::{Event, ProfileId};
 
@@ -173,6 +173,11 @@ enum Command {
         #[arg(long)]
         tools_dir: Option<PathBuf>,
     },
+    /// Short clips of your own videos, to measure Proteus settings and the picture check on.
+    Testset {
+        #[command(subcommand)]
+        action: TestsetAction,
+    },
     /// Process a file or folder, printing progress as JSON lines.
     Run {
         #[command(flatten)]
@@ -188,6 +193,52 @@ enum Command {
         #[arg(long)]
         keep_ivf: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum TestsetAction {
+    /// Cut a clip from each file (copied as it is, without sound) into the test set.
+    Add {
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+        /// Where in the file, in percent.
+        #[arg(long, default_value_t = 50.0)]
+        at: f64,
+        /// Seconds.
+        #[arg(long, default_value_t = 4.0)]
+        seconds: f64,
+        #[command(flatten)]
+        set: TestsetArgs,
+    },
+    /// Upscale every clip and print what the picture check measured. Clips of 720p and up are
+    /// also halved and upscaled back, which scores each setting against the real picture.
+    Run {
+        /// Proteus settings to score, as tvai_up text. Repeatable. Upscale's own always runs.
+        #[arg(long = "filter", value_name = "TVAI_UP")]
+        filters: Vec<String>,
+        #[command(flatten)]
+        set: TestsetArgs,
+    },
+}
+
+#[derive(Args)]
+struct TestsetArgs {
+    /// The clips' folder. Default: <app data>/testset.
+    #[arg(long)]
+    dir: Option<PathBuf>,
+    /// Private tools folder. Default: <app data>/tools.
+    #[arg(long)]
+    tools_dir: Option<PathBuf>,
+}
+
+impl TestsetArgs {
+    fn dir(&self) -> Result<PathBuf> {
+        let dir = self
+            .dir
+            .clone()
+            .unwrap_or_else(|| tools::app_data_dir().join("testset"));
+        Ok(std::path::absolute(dir)?)
+    }
 }
 
 /// Chunks and temporary audio without `--temp`: the app's Temp folder, else its local work
@@ -615,8 +666,8 @@ fn ffmpeg_score(ffmpeg: &Path, a: &Path, b: &Path, filter: &str, pattern: &str) 
         .map(|c| c[1].to_string())
 }
 
-/// Times this computer and prints what it found.
-fn speed(path: Option<&Path>, json: bool, tools_dir: Option<PathBuf>) -> Result<()> {
+/// The tools for a trial, and why Topaz isn't among them.
+fn trial_tools(tools_dir: Option<PathBuf>) -> Result<(ToolSet, Option<anyhow::Error>)> {
     let runner = SystemRunner;
     let log = FileLog::stderr_only();
     let gpu = pick_gpu(&list_gpus(&runner));
@@ -638,9 +689,150 @@ fn speed(path: Option<&Path>, json: bool, tools_dir: Option<PathBuf>) -> Result<
             tools::topaz::selftest(&runner, &t, &settings.topaz_filter, &log)?;
             Ok(t)
         });
-    match topaz {
-        Ok(t) => set.topaz = Some(t),
-        Err(e) => log.warn(&format!("Only AV1 is timed: {e}")),
+    Ok(match topaz {
+        Ok(t) => {
+            set.topaz = Some(t);
+            (set, None)
+        }
+        Err(e) => (set, Some(e)),
+    })
+}
+
+fn testset_add(files: &[PathBuf], at: f64, seconds: f64, dir: &Path, ffmpeg: &Path) -> Result<()> {
+    let runner = SystemRunner;
+    let ffprobe = ffmpeg.with_file_name(tools::exe("ffprobe"));
+    std::fs::create_dir_all(dir)?;
+    for file in files {
+        let src = upscale_core::probe::probe_source(&runner, &ffprobe, file)?;
+        let start = (src.duration * at.clamp(0.0, 100.0) / 100.0)
+            .min(src.duration - seconds)
+            .max(0.0);
+        let stem = file.file_stem().unwrap_or_default().to_string_lossy();
+        let clip = dir.join(format!("{stem} @{start:.0}s.mkv"));
+        // Copied, so the clip starts at the keyframe before
+        let mut args: Vec<std::ffi::OsString> = ["-v", "error", "-y", "-ss"].map(Into::into).into();
+        args.extend([format!("{start:.3}").into(), "-i".into(), file.into()]);
+        args.extend(["-t".into(), format!("{seconds:.3}").into()]);
+        args.extend(["-map", "0:v:0", "-c", "copy"].map(Into::into));
+        args.push(clip.clone().into());
+        let out = runner.output(ffmpeg, &args)?;
+        if !out.success() {
+            bail!("{}: {}", file.display(), out.stderr.trim());
+        }
+        println!("Added {}", clip.display());
+    }
+    Ok(())
+}
+
+/// The picture check's worst numbers in a run's logs: (samples, difference, pattern).
+fn picture_numbers(logs: &Path) -> Option<(usize, f64, f64)> {
+    let re = regex::Regex::new(r"difference ([\d.]+) of 255, pattern (\S+)").ok()?;
+    let mut worst = (0, 0.0_f64, 1.0_f64);
+    for e in std::fs::read_dir(logs).ok()?.flatten() {
+        let text = std::fs::read(e.path()).unwrap_or_default();
+        for c in re.captures_iter(&String::from_utf8_lossy(&text)) {
+            worst.0 += 1;
+            worst.1 = worst.1.max(c[1].parse().unwrap_or(0.0));
+            worst.2 = worst.2.min(c[2].parse().unwrap_or(1.0));
+        }
+    }
+    (worst.0 > 0).then_some(worst)
+}
+
+fn testset_run(filters: &[String], dir: &Path, tools_dir: Option<PathBuf>) -> Result<()> {
+    let clips = upscale_core::files::list_videos(dir)
+        .ok()
+        .filter(|c| !c.is_empty())
+        .with_context(|| {
+            format!(
+                "no clips in {} (add some with: upscale-cli testset add FILE)",
+                dir.display()
+            )
+        })?;
+    let (set, missing) = trial_tools(tools_dir.clone())?;
+    if let Some(e) = missing {
+        return Err(e);
+    }
+    let own = upscale_core::settings::DEFAULT_TOPAZ_FILTER.to_string();
+    let filters: Vec<&String> = [&own].into_iter().chain(filters).collect();
+    let rt = tokio::runtime::Runtime::new()?;
+    let control = Control::new();
+    let mut lines = Vec::new();
+    let mut totals = vec![(0.0, 0.0); filters.len()];
+    let mut scored = 0;
+    for clip in &clips {
+        let src = upscale_core::probe::probe_source(&SystemRunner, &set.ffprobe, &clip.path)?;
+        lines.push(format!("{} ({}x{})", clip.stem(), src.width, src.height));
+        // On this computer's own disk; only this folder is ever removed
+        let out = tools::default_work_dir().join("testset-run");
+        let _ = std::fs::remove_dir_all(&out);
+        let work = Some(out.join("work"));
+        execute(
+            &clip.path,
+            &Map::new(),
+            &out,
+            tools_dir.clone(),
+            work,
+            false,
+            false,
+        )?;
+        lines.push(match picture_numbers(&out.join("logs")) {
+            Some((n, diff, pattern)) => format!(
+                "  picture check: difference up to {diff:.1}, pattern down to {pattern:.3} ({n} frames)"
+            ),
+            None => "  picture check: nothing measured (see the messages above)".into(),
+        });
+        let _ = std::fs::remove_dir_all(&out);
+        let progressive = src
+            .field_order
+            .as_deref()
+            .is_none_or(|f| f == "progressive");
+        if src.height < 720 || !progressive {
+            lines.push("  not scored: needs a progressive clip of 720p or more".into());
+            continue;
+        }
+        scored += 1;
+        for (i, f) in filters.iter().enumerate() {
+            let s = rt.block_on(upscale_core::trials::rebuild_score(
+                &set,
+                &clip.path,
+                (src.width, src.height),
+                f,
+                &control,
+            ))?;
+            totals[i].0 += s.vmaf;
+            totals[i].1 += s.xpsnr;
+            lines.push(format!(
+                "  setting {i}: VMAF {:.2}, XPSNR {:.2} dB",
+                s.vmaf, s.xpsnr
+            ));
+        }
+    }
+    for l in &lines {
+        println!("{l}");
+    }
+    if scored > 0 {
+        println!("Average of {scored} clip(s); higher is closer to the real picture:");
+        for (i, (f, t)) in filters.iter().zip(&totals).enumerate() {
+            let n = scored as f64;
+            println!(
+                "  setting {i}: VMAF {:.2}, XPSNR {:.2} dB  {f}",
+                t.0 / n,
+                t.1 / n
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Times this computer and prints what it found.
+fn speed(path: Option<&Path>, json: bool, tools_dir: Option<PathBuf>) -> Result<()> {
+    let runner = SystemRunner;
+    let log = FileLog::stderr_only();
+    let settings = upscale_core::settings::Settings::default();
+    let (set, missing) = trial_tools(tools_dir)?;
+    if let Some(e) = missing {
+        log.warn(&format!("Only AV1 is timed: {e}"));
     }
     let source = match path {
         Some(p) => {
@@ -812,6 +1004,23 @@ fn main() -> ExitCode {
             json,
             tools_dir,
         } => speed(path.as_deref(), *json, tools_dir.clone()),
+        Command::Testset { action } => match action {
+            TestsetAction::Add {
+                files,
+                at,
+                seconds,
+                set,
+            } => set.dir().and_then(|dir| {
+                let log = FileLog::stderr_only();
+                let tools = tools_dir_or_default(set.tools_dir.clone())?;
+                let tools =
+                    tools::set::ensure_probe(&installer(&SystemRunner, &log, tools, false))?;
+                testset_add(files, *at, *seconds, &dir, &tools.ffmpeg)
+            }),
+            TestsetAction::Run { filters, set } => set
+                .dir()
+                .and_then(|dir| testset_run(filters, &dir, set.tools_dir.clone())),
+        },
         Command::Run {
             job,
             test_clip,
