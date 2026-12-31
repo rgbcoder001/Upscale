@@ -14,8 +14,9 @@ use super::install::Installer;
 use super::{Version, find_file};
 use crate::process::Runner;
 
+/// The project moved from GitLab, whose releases stop at 4.3.0, in November 2026.
 pub const SVT_RELEASES: &str =
-    "https://gitlab.com/api/v4/projects/AOMediaCodec%2FSVT-AV1/releases?per_page=20";
+    "https://api.github.com/repos/AOMediaCodec/SVT-AV1/releases?per_page=20";
 
 static APP_VERSION: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"v?(\d+\.\d+\.\d+)").expect("valid regex"));
@@ -98,7 +99,7 @@ pub fn pick_encoder(mut encoders: Vec<Encoder>) -> Option<Encoder> {
     encoders.into_iter().next()
 }
 
-/// The newest `vX.Y.Z` among GitLab releases.
+/// The newest `vX.Y.Z` among the project's releases.
 pub fn latest_release(releases: &Value) -> Option<Version> {
     releases
         .as_array()?
