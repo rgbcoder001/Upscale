@@ -63,6 +63,9 @@ pub enum Event {
         job_id: String,
         output: PathBuf,
         seconds: u64,
+        /// What the user should know about the file, e.g. that it lost its Dolby Vision.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
     },
     #[serde(rename_all = "camelCase")]
     JobSkipped { job_id: String, reason: String },

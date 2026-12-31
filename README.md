@@ -32,7 +32,7 @@ Anime (Topaz) and Anime AV1 only; the vs-mlrt profile is Windows-only.
 Anime (Topaz), CG and Anime AV1 only; the vs-mlrt profile is Windows-only.
 
 - To build: Rust stable via rustup, Node 22, pnpm 9 and WebKitGTK (Arch/CachyOS: `sudo pacman -S --needed base-devel webkit2gtk-4.1 librsvg patchelf`).
-- Upscale downloads its own FFmpeg, MKVToolNix, Python and VapourSynth into its tools folder, as on Windows. Only HandBrakeCLI (4K sources) and MakeMKV (ripping) come from your distribution: `sudo pacman -S handbrake-cli`, and `makemkv` from the AUR.
+- Upscale downloads its own FFmpeg, MKVToolNix, Python and VapourSynth into its tools folder, as on Windows. Only HandBrakeCLI (4K sources) and MakeMKV (ripping) come from your distribution: `sudo pacman -S handbrake-cli`, and `makemkv` from the AUR. Arch's and CachyOS's HandBrake 1.12.0-1 is built without Dolby Vision: such films come out as HDR10, with a warning, and their originals are kept.
 
 ### Topaz on Linux
 

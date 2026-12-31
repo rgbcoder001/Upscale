@@ -149,7 +149,8 @@ pub struct JobResult {
 }
 
 enum Outcome {
-    Done(PathBuf),
+    /// The file, and what the user should know about it.
+    Done(PathBuf, Option<String>),
     Skipped(String),
     Failed(String),
     /// Not enough disk space: the batch stops.
@@ -297,6 +298,18 @@ async fn run_logged(
 fn os_args(words: &[&str], files: &[&Path]) -> Vec<OsString> {
     let files = files.iter().map(|f| f.as_os_str().to_owned());
     words.iter().map(OsString::from).chain(files).collect()
+}
+
+/// The scene-by-scene HDR that `source` has and `made` doesn't.
+fn lost_hdr(source: &crate::probe::SourceInfo, made: &crate::probe::SourceInfo) -> Option<String> {
+    let lost: Vec<&str> = [
+        (source.dv_profile.is_some() && made.dv_profile.is_none()).then_some("Dolby Vision"),
+        (source.hdr10_plus && !made.hdr10_plus).then_some("HDR10+"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    (!lost.is_empty()).then(|| lost.join(" or "))
 }
 
 /// Where the source's Dolby Vision and HDR10+ wait for the encode of `base`.
@@ -2466,12 +2479,31 @@ impl RunEnv<'_> {
         }
 
         // ── 9. DeleteSource / ReplaceSource: the comparisons were the last use of the source ──
+        let dynamic = p.src.dv_profile.is_some() || p.src.hdr10_plus;
+        let lost = if dynamic && p.route != Route::Tracks {
+            let made = crate::probe::probe_source(self.runner, &self.tools.ffprobe, mkv)
+                .unwrap_or_default();
+            lost_hdr(&p.src, &made)
+        } else {
+            None
+        };
+        if let Some(lost) = lost {
+            let mut note = format!("The new file has no {lost}, which the source has");
+            if p.route == Route::Handbrake {
+                note.push_str(": this HandBrake was built without it");
+            }
+            if s.delete_source || s.replace_source {
+                note.push_str(". The original was kept");
+            }
+            ep.warn(&format!("{note}."));
+            return Ok(Outcome::Done(mkv.to_path_buf(), Some(note)));
+        }
         if (s.delete_source || s.replace_source)
             && let Some(replaced) = self.remove_source(p, mkv, ep).await?
         {
-            return Ok(Outcome::Done(replaced));
+            return Ok(Outcome::Done(replaced, None));
         }
-        Ok(Outcome::Done(mkv.to_path_buf()))
+        Ok(Outcome::Done(mkv.to_path_buf(), None))
     }
 
     /// VMAF of the finished file against its source, logged and sent as [`Event::Quality`].
@@ -2794,7 +2826,7 @@ impl RunEnv<'_> {
         };
         match &outcome {
             Outcome::Failed(why) => ep.warn(&format!("{}: {why}", p.file.name)),
-            Outcome::Done(out) => ep.info(&format!(
+            Outcome::Done(out, _) => ep.info(&format!(
                 "  Done in {} -> {}",
                 hms(start.elapsed()),
                 out.display()
@@ -2821,7 +2853,7 @@ impl RunEnv<'_> {
                 hms(took)
             };
             let (result, event) = match outcome {
-                Outcome::Done(output) => {
+                Outcome::Done(output, note) => {
                     done += 1;
                     (
                         "done".to_string(),
@@ -2829,6 +2861,7 @@ impl RunEnv<'_> {
                             job_id: id,
                             output,
                             seconds: took.as_secs(),
+                            note,
                         },
                     )
                 }
@@ -2916,6 +2949,27 @@ impl RunEnv<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lost_dolby_vision_and_hdr10_plus_are_noticed() {
+        let info = |dv_profile, hdr10_plus| crate::probe::SourceInfo {
+            dv_profile,
+            hdr10_plus,
+            ..Default::default()
+        };
+        let both = info(Some(8), true);
+        // AV1 has a profile of its own
+        assert_eq!(lost_hdr(&both, &info(Some(10), true)), None);
+        assert_eq!(lost_hdr(&info(None, false), &info(None, false)), None);
+        assert_eq!(
+            lost_hdr(&both, &info(None, true)).as_deref(),
+            Some("Dolby Vision")
+        );
+        assert_eq!(
+            lost_hdr(&both, &info(None, false)).as_deref(),
+            Some("Dolby Vision or HDR10+")
+        );
+    }
 
     #[test]
     fn the_next_chunk_starts_as_one_ends() {

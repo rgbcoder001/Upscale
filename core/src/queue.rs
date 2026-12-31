@@ -2912,8 +2912,8 @@ impl Engine {
                 });
             }),
             Event::Quality { vmaf, .. } => self.update_job(id, |j| j.vmaf = Some(vmaf)),
-            Event::JobDone { output, .. } => {
-                *last = (Some(JobState::Done), Some(output), None);
+            Event::JobDone { output, note, .. } => {
+                *last = (Some(JobState::Done), Some(output), note);
                 return;
             }
             Event::JobSkipped { reason, .. } => {
