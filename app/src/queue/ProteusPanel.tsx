@@ -1,8 +1,9 @@
 import { convertFileSrc, isTauri } from "@tauri-apps/api/core";
-import { useState } from "react";
-import { api, type ProteusPreset } from "../lib/api";
+import { useMemo, useState } from "react";
+import { api, type Look, type ProteusPreset } from "../lib/api";
 import { ADD_HELP } from "../lib/help";
 import { InfoMark, Tip } from "../lib/Tip";
+import { ClipPlayer } from "./ClipPlayer";
 import { estimates, filterText, isProteus, normal, savePreset, SLIDERS, sliderValue, withEstimate, withValue } from "./proteus";
 import { useQueue } from "./store";
 
@@ -84,7 +85,7 @@ export function ProteusPanel({
         </Tip>
         <Tip text={ADD_HELP.proteusCompare} as="span" className="inline-block">
           <button type="button" className={button} disabled={!path} onClick={() => setComparing(true)}>
-            Compare on a frame
+            Compare settings ...
           </button>
         </Tip>
       </div>
@@ -200,7 +201,16 @@ function gentler(filter: string): string {
 
 const MAX_CHOICES = 3;
 
-/** One frame with up to three settings, switched in place so differences stand out. */
+/** The parts of the picture a moving comparison can show. */
+const PARTS: { label: string; x: number; y: number }[] = [
+  { label: "Middle", x: 0.5, y: 0.5 },
+  { label: "Top left", x: 0, y: 0 },
+  { label: "Top right", x: 1, y: 0 },
+  { label: "Bottom left", x: 0, y: 1 },
+  { label: "Bottom right", x: 1, y: 1 },
+];
+
+/** One frame or moment with up to three settings, switched in place so differences stand out. */
 function CompareSettings({
   path,
   options,
@@ -218,7 +228,10 @@ function CompareSettings({
   const [at, setAt] = useState(50);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [made, setMade] = useState<{ image: string; choice: Choice | null }[]>([]);
+  const [moving, setMoving] = useState(false);
+  const [part, setPart] = useState(0);
+  const [made, setMade] = useState<{ files: string[]; choice: Choice | null }[]>([]);
+  const [fps, setFps] = useState(24);
   const [shown, setShown] = useState(0);
   const [full, setFull] = useState(false);
   const status = useQueue((s) => s.snapshot.status);
@@ -228,14 +241,17 @@ function CompareSettings({
     setError(null);
     try {
       const picked = ticked.map((i) => choices[i]);
-      const images = await api.proteusCompare(
+      const look: Look = moving ? { kind: "clip", x: PARTS[part].x, y: PARTS[part].y } : { kind: "frame" };
+      const { pictures, fps } = await api.proteusCompare(
         path,
         options(),
         picked.map((c) => filterText(c.filter)),
         at / 100,
+        look,
       );
-      setMade(images.map((image, i) => ({ image, choice: i === 0 ? null : picked[i - 1] })));
-      setShown(Math.min(1, images.length - 1));
+      setMade(pictures.map((files, i) => ({ files, choice: i === 0 ? null : picked[i - 1] })));
+      setFps(fps);
+      setShown(Math.min(1, pictures.length - 1));
     } catch (e) {
       setError(errorText(e));
     }
@@ -246,11 +262,13 @@ function CompareSettings({
     onClose();
   };
   const now = made[shown];
+  const clips = useMemo(() => made.map((m) => m.files), [made]);
+  const isClip = clips.some((c) => c.length > 1);
 
   return (
     <div className="fixed inset-0 z-20 flex flex-col gap-3 bg-white p-4 dark:bg-neutral-900" role="dialog" aria-label="Compare Proteus settings">
       <div className="flex flex-wrap items-center gap-4 text-sm">
-        <h2 className="text-base font-semibold">Compare on a frame</h2>
+        <h2 className="text-base font-semibold">Compare settings</h2>
         {choices.map((c, i) => (
           <label key={c.label} className="flex items-center gap-1.5">
             <input
@@ -267,6 +285,25 @@ function CompareSettings({
           <input type="range" min={5} max={95} value={at} disabled={busy} onChange={(e) => setAt(Number(e.target.value))} />
           <span className="w-9 tabular-nums">{at}%</span>
         </label>
+        <label className="flex items-center gap-2">
+          Show
+          <select
+            className="rounded border border-neutral-300 bg-white px-2 py-1 dark:border-neutral-600 dark:bg-neutral-800"
+            value={moving ? part : "frame"}
+            disabled={busy}
+            onChange={(e) => {
+              setMoving(e.target.value !== "frame");
+              if (e.target.value !== "frame") setPart(Number(e.target.value));
+            }}
+          >
+            <option value="frame">One whole frame</option>
+            {PARTS.map((p, i) => (
+              <option key={p.label} value={i}>
+                Movement: {p.label.toLowerCase()}
+              </option>
+            ))}
+          </select>
+        </label>
         <button type="button" className="rounded bg-blue-600 px-3 py-1 font-medium text-white disabled:opacity-40" disabled={busy || ticked.length === 0} onClick={run}>
           {busy ? "Working ..." : made.length > 0 ? "Make again" : "Make pictures"}
         </button>
@@ -279,7 +316,8 @@ function CompareSettings({
       {busy && <p className="text-sm text-neutral-500">{status || "Starting ..."}</p>}
       {!busy && made.length === 0 && !error && (
         <p className="text-sm text-neutral-500">
-          Upscales the same frame with each ticked setting, about 10 seconds each. Then switch between them in place.
+          Upscales the same {moving ? "second and a half" : "frame"} with each ticked setting, about{" "}
+          {moving ? "20" : "10"} seconds each. Then switch between them in place.
         </p>
       )}
       {now && (
@@ -287,7 +325,7 @@ function CompareSettings({
           <div className="flex items-center gap-1" role="tablist" aria-label="Settings shown">
             {made.map((m, i) => (
               <button
-                key={m.image}
+                key={m.files[0]}
                 type="button"
                 role="tab"
                 aria-selected={i === shown}
@@ -297,10 +335,12 @@ function CompareSettings({
                 {m.choice?.label ?? "Source (scaled)"}
               </button>
             ))}
-            <label className="ml-3 flex items-center gap-1.5 text-sm">
-              <input type="checkbox" checked={full} onChange={(e) => setFull(e.target.checked)} />
-              Full size
-            </label>
+            {!isClip && (
+              <label className="ml-3 flex items-center gap-1.5 text-sm">
+                <input type="checkbox" checked={full} onChange={(e) => setFull(e.target.checked)} />
+                Full size
+              </label>
+            )}
             <div className="flex-1" />
             {now.choice && (
               <button type="button" className={button} onClick={() => now.choice && onUse(now.choice.filter)}>
@@ -308,17 +348,21 @@ function CompareSettings({
               </button>
             )}
           </div>
-          <div className="min-h-0 flex-1 overflow-auto rounded bg-black">
-            {/* All stay loaded, so switching is instant and keeps the scroll position */}
-            {made.map((m, i) => (
-              <img
-                key={m.image}
-                src={isTauri() ? convertFileSrc(m.image) : m.image}
-                alt={m.choice?.label ?? "Source"}
-                className={`${i === shown ? "" : "hidden"} ${full ? "max-w-none" : "mx-auto h-full object-contain"}`}
-              />
-            ))}
-          </div>
+          {isClip ? (
+            <ClipPlayer key={clips[0][0]} clips={clips} shown={shown} fps={fps} label={now.choice?.label ?? "Source"} />
+          ) : (
+            <div className="min-h-0 flex-1 overflow-auto rounded bg-black">
+              {/* All stay loaded, so switching is instant and keeps the scroll position */}
+              {made.map((m, i) => (
+                <img
+                  key={m.files[0]}
+                  src={isTauri() ? convertFileSrc(m.files[0]) : m.files[0]}
+                  alt={m.choice?.label ?? "Source"}
+                  className={`${i === shown ? "" : "hidden"} ${full ? "max-w-none" : "mx-auto h-full object-contain"}`}
+                />
+              ))}
+            </div>
+          )}
         </>
       )}
     </div>

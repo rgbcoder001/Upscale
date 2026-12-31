@@ -6,7 +6,7 @@ import type { ProfileId } from "./api";
 
 /** True for every profile: shown with the profile description and in the profile tooltips. */
 const HANDBRAKE_RULE =
-  "4K sources are never upscaled: they're encoded with HandBrake at their own size, with HDR10, HDR10+ and Dolby Vision kept and black bars cropped. Smaller HDR10 and HLG sources are upscaled with Topaz and stay HDR; other smaller HDR is encoded at its own size.";
+  "4K sources are never upscaled: they're encoded with HandBrake at their own size, with HDR10, HDR10+ and Dolby Vision kept and black bars cropped. Smaller HDR sources are upscaled with Topaz and stay HDR, with HDR10+ and Dolby Vision 7 and 8 kept (not on macOS); other smaller HDR is encoded at its own size.";
 
 /** One line under the profile buttons. */
 export const PROFILE_SUMMARY: Record<ProfileId, string> = {
@@ -40,6 +40,8 @@ export const ADD_HELP = {
     "DTS, DTS-HD MA, FLAC and PCM tracks can be dropped once their DD+ 5.1 copy exists, to save space. TrueHD and Atmos are always kept. Keep if you play lossless audio through a receiver.",
   crf:
     "Quality target for the AV1 encode: lower is better quality and bigger files. Each step of 1 changes the size by roughly 10%. Blank uses the profile's default.",
+  target:
+    "Instead of a CRF, a VMAF score (70 to 99) to reach against the upscaled picture. Upscale tries a few CRFs on samples, some minutes once per show, and uses the highest that reaches it for every episode. CRF 16 scores about 97; 95 is about half the size, and softer. HDR and HandBrake files keep the CRF.",
   preset:
     "Encoder speed from 0 (slowest, smallest) to 13 (fastest). 5 is a good balance; 4 saves a little space for a lot more time, 6–8 are much faster. Blank uses 5.",
   model:
@@ -57,7 +59,7 @@ export const ADD_HELP = {
   proteusPreset:
     "Settings you saved, or Upscale's own. A preset named like a show is picked by itself when you add that show.",
   proteusCompare:
-    "Upscales one frame of this video with up to three settings, so you can pick by eye before committing hours. The queue must be stopped.",
+    "Upscales one frame, or a second and a half of movement, with up to three settings, so you can pick by eye before committing hours. The queue must be stopped.",
   proteusEstimate:
     "On: Topaz measures the picture and the sliders push its result up or down. Off: the sliders are the exact strengths, the same for every scene.",
   defaultAudio:
@@ -110,12 +112,18 @@ export const SETTINGS_HELP = {
     "Uses tools from your PATH, your package manager and your own Python instead of the tools folder. Only for setups that already have them: the versions Upscale was tested with aren't used.",
   original: `What the Add sheet starts with for the original file. ${ADD_HELP.original}`,
   lossless: `What the Add and Rip sheets start with. ${ADD_HELP.lossless}`,
+  watchFolder:
+    "New videos in this folder, and in the folders below it, are added to the queue by themselves once they've finished copying. Videos already there when you choose it are left alone. Each is added once: to upscale one again, add it yourself. Blank turns it off.",
+  watchProfile: "The profile videos from the watch folder get.",
+  watchStart: "Starts the queue as soon as a new video is found. Off, new videos wait until you press Start.",
   parallelChunks:
-    "How many pieces of an Anime AV1 job encode side by side. 2 or 3 can finish sooner on a CPU with many cores; compare the fps with 1 first. Upscales always run one piece at a time.",
+    "How many pieces of an Anime AV1 job encode side by side. 2 or 3 can finish sooner on a CPU with many cores; compare the fps with 1 first. Topaz upscales have their own setting under Speed.",
+  proteusAtOnce:
+    "How many pieces of a Topaz upscale run side by side. Only a very fast graphics card gains from 2, and it needs twice the graphics memory. The speed test below measures it.",
   defaultPreset:
     "The AV1 encoder preset new Topaz upscales start with on this computer. Lower is slower, with smaller or better-looking files. The speed test below suggests one.",
   speedTest:
-    "Times Proteus, the AV1 encoder and both together on this computer (about two minutes), then suggests a preset. The queue must be stopped.",
+    "Times Proteus, the AV1 encoder and both together on this computer (about three minutes), then suggests settings. The queue must be stopped.",
   topazSetup:
     "Downloads and installs the Windows version of Topaz Video AI 7.1.5 with the Wine it needs, then opens it so you can sign in. No root needed.",
   topazSignIn: "Opens Topaz Video AI so you can sign in again. Close it when you're done.",

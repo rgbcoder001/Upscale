@@ -35,4 +35,18 @@ describe("SettingsView", () => {
     expect(hover(screen.getByLabelText("Kind of D:\\Media\\Anime Shows"))).toBe(SETTINGS_HELP.libraryKind);
     expect(hover(screen.getByRole("button", { name: "Update tools" }))).toBe(SETTINGS_HELP.updateTools);
   });
+
+  it("saves the watch folder with its profile", async () => {
+    vi.spyOn(api, "settings").mockResolvedValue({ outputDir: "/out", toolsDir: "/tools", lastProfile: "live" });
+    const save = vi.spyOn(api, "setSettings").mockResolvedValue(undefined);
+    render(<SettingsView />);
+    const folder = await screen.findByLabelText("Queue new videos from");
+    const start = screen.getByLabelText(/Start the queue when/);
+    expect(start).toBeDisabled();
+    fireEvent.change(folder, { target: { value: "/in" } });
+    fireEvent.change(screen.getByLabelText(/Profile for new videos/), { target: { value: "cg" } });
+    fireEvent.click(start);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ watchFolder: "/in", watchProfile: "cg", watchStart: true }));
+  });
 });

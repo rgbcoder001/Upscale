@@ -39,7 +39,7 @@ export interface RipProgress {
   etaSeconds: number | null;
 }
 
-export type Stage = "reading" | "scenes" | "video" | "joining" | "verify" | "audio" | "muxing" | "compare" | "quality";
+export type Stage = "target" | "reading" | "scenes" | "video" | "joining" | "verify" | "audio" | "muxing" | "compare" | "quality";
 
 export interface JobProgress {
   framesDone: number;
@@ -80,6 +80,8 @@ export interface Job {
   vmaf?: number | null;
   /** The show and season from the name (`Show S01E02`); the queue keeps a season together. */
   series?: Episode | null;
+  /** While it waits: how long it will take and how big its file gets, as far as known. */
+  estimate?: { seconds?: number; bytes?: number };
 }
 
 export interface Episode {
@@ -124,9 +126,16 @@ export interface AppSettings {
   ripDir?: string | null;
   /** Chunks of an Anime AV1 job encoded at the same time on this computer (1–3). */
   parallelChunks?: number;
+  /** Pieces upscaled with Topaz at the same time on this computer (1–2). */
+  proteusAtOnce?: number;
   /** The AV1 preset Topaz upscales start with; null = 5. */
   defaultPreset?: number | null;
   proteusPresets?: ProteusPreset[];
+  /** New videos in this folder are queued by themselves; null = off. */
+  watchFolder?: string | null;
+  watchProfile?: ProfileId;
+  /** Also start the queue for them. */
+  watchStart?: boolean;
 }
 
 /** Proteus settings saved under a name, often a show's. */
@@ -136,12 +145,24 @@ export interface ProteusPreset {
   filter: string;
 }
 
+/** What a comparison shows: a whole frame, or a moment of the part around x, y (0-1). */
+export type Look = { kind: "frame" } | { kind: "clip"; x: number; y: number };
+
+export interface Comparison {
+  fps: number;
+  pictures: string[][];
+}
+
 /** Frames per second from 1080p to 4K (core/src/trials.rs). */
 export interface SpeedReport {
   proteus: number | null;
+  /** Two Proteus at the same time, together. */
+  proteusTwo: number | null;
   av1: { preset: number; fps: number }[];
   both: { preset: number; fps: number }[];
   suggested: number | null;
+  /** How many Proteus to run at once (1 or 2). */
+  atOnce: number;
   generated: boolean;
 }
 
@@ -319,9 +340,9 @@ export const api = {
   toolsUpdate: () => call<string[]>("tools_update", undefined, []),
   /** With a video, or null for a generated picture. */
   speedTest: (source: string | null) => call<SpeedReport | null>("speed_test", { source }, null),
-  /** The source's frame, then one per filter, as image paths. */
-  proteusCompare: (path: string, options: Record<string, unknown>, filters: string[], at: number) =>
-    call<string[]>("proteus_compare", { path, options, filters, at }, []),
+  /** The source, then one per filter, as image paths: one frame each, or a clip's frames. */
+  proteusCompare: (path: string, options: Record<string, unknown>, filters: string[], at: number, look: Look) =>
+    call<Comparison>("proteus_compare", { path, options, filters, at, look }, { fps: 24, pictures: [] }),
   /** Stops the speed test, comparison or Topaz setup. */
   trialCancel: () => call("trial_cancel", undefined, undefined),
   topazSetup: (signInOnly: boolean) => call("topaz_setup", { signInOnly }, undefined),

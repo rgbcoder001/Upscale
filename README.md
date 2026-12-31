@@ -32,7 +32,8 @@ Anime (Topaz) and Anime AV1 only; the vs-mlrt profile is Windows-only.
 Anime (Topaz), CG and Anime AV1 only; the vs-mlrt profile is Windows-only.
 
 - To build: Rust stable via rustup, Node 22, pnpm 9 and WebKitGTK (Arch/CachyOS: `sudo pacman -S --needed base-devel webkit2gtk-4.1 librsvg patchelf`).
-- Upscale downloads its own FFmpeg, MKVToolNix, Python and VapourSynth into its tools folder, as on Windows. Only HandBrakeCLI (4K sources) and MakeMKV (ripping) come from your distribution: `sudo pacman -S handbrake-cli`, and `makemkv` from the AUR.
+- Upscale downloads its own FFmpeg, MKVToolNix, Python, VapourSynth and HandBrakeCLI into its tools folder, as on Windows. Only MakeMKV (ripping) comes from your distribution: `makemkv` from the AUR.
+- HandBrake (4K sources) is its official build, which needs a recent system (glibc 2.44 and `libvpx.so.12`, as on an up-to-date Arch or CachyOS). Where it can't start, Upscale uses your distribution's `HandBrakeCLI` instead. Arch's 1.12.0-1 package drops Dolby Vision: such films come out as HDR10, with a warning, and their originals are kept.
 
 ### Topaz on Linux
 
@@ -86,6 +87,8 @@ upscale-cli tools [--update] [--tools-dir DIR]        # status, self-tests; --up
 upscale-cli plan  <file-or-folder> [--profile cg]     # same report as upscale.ps1 -Plan (profiles: anime-topaz (default), anime, anime-av1, cg, live)
 upscale-cli run   <file-or-folder> [--test-clip]      # JSON-line events on stdout, log on stderr
 upscale-cli speed [1080p-video]                       # times Proteus, AV1 and both, and suggests an AV1 preset
+upscale-cli testset add FILE...                       # keeps short clips of your own videos to measure Proteus with
+upscale-cli testset run [--filter TVAI_UP]...         # halves each clip, upscales it back and scores each setting
 ```
 
 `tools`, `plan` and `run` take `--set Key=Value` for any script setting, and `plan`/`run` take `--out DIR`.
@@ -98,15 +101,16 @@ While `run` works, type `pause`, `resume`, `stop` (after the current file), `con
 ## Tools
 
 The app keeps every tool in a private folder (Settings → Tools folder, default
-`%APPDATA%\com.upscale.app\tools`): Python 3.12 (python-build-standalone) with VapourSynth R79
-and its plugins, vs-mlrt, BtbN FFmpeg, MKVToolNix portable, HandBrakeCLI and 7-Zip's `7zr.exe`.
+`%APPDATA%\com.upscale.app\tools`): Python 3.12 (python-build-standalone) with VapourSynth R83
+and its plugins, vs-mlrt (with a Python and VapourSynth R79 of its own, the newest its plugins work with), BtbN FFmpeg, MKVToolNix portable, HandBrakeCLI and 7-Zip's `7zr.exe`.
+dovi_tool and hdr10plus_tool are added the first time a film with Dolby Vision or HDR10+ is upscaled.
 They are downloaded on first use (about 4–5 GB, mostly vs-mlrt) and every file is checked
 against its SHA-256, with pip `--require-hashes` for the wheels. Nothing is installed system-wide.
 Each Upscale release installs exact, tested versions (`core/src/tools/pins.rs`), so every
 computer on the same release has the same tools; new tool versions come with Upscale updates.
 MakeMKV is the exception and stays current. `--system-tools` (CLI) or
 Settings → "Use system tools" switches back to PATH, winget and your own Python. On Linux the
-folder is `~/.local/share/com.upscale.app/tools`, without vs-mlrt, 7-Zip and HandBrakeCLI.
+folder is `~/.local/share/com.upscale.app/tools`, without vs-mlrt and 7-Zip.
 
 ## Installer
 

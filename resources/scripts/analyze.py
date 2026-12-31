@@ -38,6 +38,9 @@ import time
 import vapoursynth as vs
 from vapoursynth import core
 
+# VapourSynth's own limit is half the computer's memory, which this script would fill
+core.max_cache_size = min(core.max_cache_size, 512)
+
 # Thresholds (logged by the batch script so they can be tuned).
 # NOISE_LOW / NOISE_HIGH are mirrored in upscale.ps1 (season consensus); change both.
 NOISE_LOW = 0.8          # below: no denoise
@@ -46,6 +49,7 @@ PROMINENCE_MIN = 0.06    # native dip must beat the next-best height's score by 
 TAPE_CHROMA = 0.52       # tape above this (tested 2026-12-08: a tape-mastered show 0.58-0.75 over
                          # 4 episodes; 33 DVD, web and fan-encode sources 0.17-0.44)
 AGREE_MIN = 0.6          # share of sampled frames whose own dip lands on the same height
+HEIGHTS_AT_ONCE = 32
 EDGE_CROP = 16           # ignore borders, where descaling is least accurate
 
 KERNELS = {
@@ -92,18 +96,20 @@ def errors_for(samples, heights, k, vertical_only=False):
     """
     sw, sh = samples.width, samples.height
     ref = core.std.Crop(samples, EDGE_CROP, EDGE_CROP, EDGE_CROP, EDGE_CROP)
-    clips = []
-    for h in heights:
-        w = sw if vertical_only else native_width(sw, sh, h)
-        re = rescale(descale(samples, w, h, k), sw, sh, k)
-        re = core.std.Crop(re, EDGE_CROP, EDGE_CROP, EDGE_CROP, EDGE_CROP)
-        clips.append(core.std.PlaneStats(ref, re))
-    # One long clip so frames are rendered in parallel
-    big = core.std.Splice(clips)
     n = samples.num_frames
     out = {h: [] for h in heights}
-    for i, f in enumerate(big.frames()):
-        out[heights[i // n]].append(f.props["PlaneStatsDiff"])
+    # A few heights at a time: every filter holds frames of its own, and a scan has over 500
+    for at in range(0, len(heights), HEIGHTS_AT_ONCE):
+        batch = heights[at:at + HEIGHTS_AT_ONCE]
+        clips = []
+        for h in batch:
+            w = sw if vertical_only else native_width(sw, sh, h)
+            re = rescale(descale(samples, w, h, k), sw, sh, k)
+            re = core.std.Crop(re, EDGE_CROP, EDGE_CROP, EDGE_CROP, EDGE_CROP)
+            clips.append(core.std.PlaneStats(ref, re))
+        # One long clip so frames are rendered in parallel
+        for i, f in enumerate(core.std.Splice(clips).frames(close=True)):
+            out[batch[i // n]].append(f.props["PlaneStatsDiff"])
     return out
 
 

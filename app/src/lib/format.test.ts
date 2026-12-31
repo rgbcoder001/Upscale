@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { buildOptions, defaultForm, withoutGrain } from "../queue/options";
+import { buildOptions, defaultForm, formFromOptions, withoutGrain } from "../queue/options";
 import type { Job } from "./api";
-import { bytes, canRemove, duration, overall, percentChange, ripFraction, ripText, savedText, savings, sizeSummary, statusLabel } from "./format";
+import { bytes, canRemove, duration, overall, percentChange, ripFraction, ripText, roughly, savedText, savings, sizeSummary, statusLabel, timeLeft } from "./format";
 
 const job = (state: Job["state"], extra: Partial<Job> = {}): Job =>
   ({ id: state, file: "", name: "", group: "", input: "", options: {}, state, plan: [], ...extra }) as Job;
@@ -11,6 +11,16 @@ describe("format", () => {
     expect(canRemove(job("running"))).toBe(false);
     // A job stuck analysing (its file gone) must still be removable
     for (const s of ["analysing", "queued", "failed", "ripping", "done"] as const) expect(canRemove(job(s))).toBe(true);
+  });
+
+  it("estimates waiting jobs", () => {
+    expect([20, 720, 4000, 12000, 36000 * 3].map(roughly)).toEqual(["1 min", "12 min", "1 h 5 min", "3 h 20 min", "30 h"]);
+    const waiting = job("queued", { sourceBytes: 4 * 2 ** 30, estimate: { seconds: 7200, bytes: 2 ** 30 } });
+    expect(statusLabel(waiting)).toBe("Queued · ~2 h");
+    expect(sizeSummary(waiting).text).toBe("4.0 GB → ~1.0 GB (−75%)");
+    expect(statusLabel(job("queued"))).toBe("Queued");
+    const running = job("running", { progress: { framesDone: 1, framesTotal: 2, fps: 1, paused: false, etaSeconds: 600 } });
+    expect(timeLeft([running, waiting, job("queued"), job("done")])).toEqual({ seconds: 7800, missing: 1 });
   });
 
   it("shows a measured VMAF with Done", () => {
@@ -63,6 +73,13 @@ describe("format", () => {
 describe("Add sheet options", () => {
   it("leaves automatic settings unset", () => {
     expect(buildOptions(defaultForm("anime"))).toEqual({ Content: "anime" });
+  });
+
+  it("takes a quality target from 70 to 99", () => {
+    const of = (target: string) => buildOptions({ ...defaultForm("cg"), target });
+    expect(of("95.5")).toEqual({ Content: "cg", TargetVmaf: 95.5 });
+    for (const bad of ["100", "16", "high"]) expect(() => of(bad)).toThrow("quality target");
+    expect(formFromOptions({ Content: "cg", TargetVmaf: 95.5 }, "cg").target).toBe("95.5");
   });
 
   it("maps every option to a script setting", () => {

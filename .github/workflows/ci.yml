@@ -92,7 +92,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo run --release -p upscale-core --bin upscale-cli -- tools --update --no-selftest
-      # HandBrake is tested on Windows, with the version Upscale installs there
+      # HandBrake is tested on Windows: its Linux build needs a newer system than this one
       - run: cargo test --release -p upscale-core --test encode -- --ignored --skip handbrake
 
   encode-windows:

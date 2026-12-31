@@ -7,6 +7,8 @@ import {
   type LibraryKind,
   type MakemkvStatus,
   type OriginalFile,
+  PROFILE_LABELS,
+  type ProfileId,
   type ToolStatus,
 } from "../lib/api";
 import { SETTINGS_HELP } from "../lib/help";
@@ -107,7 +109,7 @@ export function SettingsView() {
               value={settings.toolsDir}
               onChange={(toolsDir) => setSettings({ ...settings, toolsDir })}
               help={SETTINGS_HELP.toolsDir}
-              hint="Python with VapourSynth, FFmpeg, MKVToolNix and, on Windows, vs-mlrt and HandBrakeCLI are downloaded here (about 4–5 GB on Windows, 1 GB on Linux, checked against SHA-256). Point it at an existing tools folder to reuse its vs-mlrt and FFmpeg."
+              hint="Python with VapourSynth, FFmpeg, MKVToolNix, HandBrakeCLI and, on Windows, vs-mlrt are downloaded here (about 4–5 GB on Windows, 1 GB on Linux, checked against SHA-256). Point it at an existing tools folder to reuse its vs-mlrt and FFmpeg."
             />
             <FolderField
               label="Temp folder"
@@ -169,6 +171,7 @@ export function SettingsView() {
                 {LOSSLESS_HINT} What the Add and Rip sheets start with; you can change it for each add or rip.
               </p>
             </Tip>
+            <WatchSettings settings={settings} onChange={setSettings} />
             <h2 className="pt-4 text-base font-semibold">Encoding</h2>
             <Tip text={SETTINGS_HELP.parallelChunks}>
               <label className="block text-sm text-neutral-600 dark:text-neutral-300" htmlFor="parallel-chunks">
@@ -187,8 +190,8 @@ export function SettingsView() {
               </select>
               <p className="mt-0.5 text-xs text-neutral-500">
                 Encodes several chunks of an Anime AV1 job side by side on this computer. It can finish sooner on a CPU
-                with many cores; compare the fps with 1 before keeping it. Upscaling jobs always encode one chunk at a
-                time.
+                with many cores; compare the fps with 1 before keeping it. Topaz upscales have their own setting
+                below.
               </p>
             </Tip>
             <SpeedTest settings={settings} onChange={setSettings} />
@@ -265,6 +268,56 @@ export function SettingsView() {
 
       <UpdatesSection />
     </div>
+  );
+}
+
+/** Settings → Watch folder: where new videos are queued from, and how. */
+function WatchSettings({ settings, onChange }: { settings: AppSettings; onChange: (s: AppSettings) => void }) {
+  const on = !!settings.watchFolder;
+  return (
+    <>
+      <h2 className="pt-4 text-base font-semibold">Watch folder</h2>
+      <FolderField
+        label="Queue new videos from"
+        value={settings.watchFolder ?? ""}
+        onChange={(dir) => onChange({ ...settings, watchFolder: dir || null })}
+        help={SETTINGS_HELP.watchFolder}
+        hint="They get the Proteus settings saved under their show's name, and the choices above. Empty = off."
+      />
+      <Tip text={SETTINGS_HELP.watchProfile}>
+        <label className="block text-sm text-neutral-600 dark:text-neutral-300" htmlFor="watch-profile">
+          Profile for new videos
+          <InfoMark />
+        </label>
+        <select
+          id="watch-profile"
+          className={`${input} mt-1 w-full max-w-xs disabled:opacity-40`}
+          disabled={!on}
+          value={settings.watchProfile ?? "anime-topaz"}
+          onChange={(e) => onChange({ ...settings, watchProfile: e.target.value as ProfileId })}
+        >
+          {(Object.keys(PROFILE_LABELS) as ProfileId[]).map((p) => (
+            <option key={p} value={p}>
+              {PROFILE_LABELS[p]}
+            </option>
+          ))}
+        </select>
+      </Tip>
+      <Tip text={SETTINGS_HELP.watchStart}>
+        <label className={`flex items-center gap-2 text-sm ${on ? "" : "opacity-40"}`}>
+          <input
+            type="checkbox"
+            disabled={!on}
+            checked={settings.watchStart ?? false}
+            onChange={(e) => onChange({ ...settings, watchStart: e.target.checked })}
+          />
+          <span>
+            Start the queue when a new video is found
+            <InfoMark />
+          </span>
+        </label>
+      </Tip>
+    </>
   );
 }
 

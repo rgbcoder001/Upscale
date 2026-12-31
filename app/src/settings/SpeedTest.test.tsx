@@ -1,16 +1,18 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type AppSettings, api, type SpeedReport } from "../lib/api";
-import { verdict } from "./speed";
+import { suggestion, verdict } from "./speed";
 import { SpeedTest } from "./SpeedTest";
 import { TopazSetup } from "./TopazSetup";
 
 const settings: AppSettings = { outputDir: "/o", toolsDir: "/t", lastProfile: "anime-topaz" };
 const slowCard: SpeedReport = {
   proteus: 4,
+  proteusTwo: 3.9,
   av1: [{ preset: 5, fps: 9.3 }, { preset: 4, fps: 9 }],
   both: [{ preset: 5, fps: 4 }, { preset: 4, fps: 4 }],
   suggested: 4,
+  atOnce: 1,
   generated: true,
 };
 
@@ -32,6 +34,14 @@ describe("speed test", () => {
     await waitFor(() => expect(screen.getByTestId("speed-report")).toHaveTextContent("Proteus alone4.0 fps"));
     fireEvent.click(screen.getByRole("button", { name: /Use preset 4/ }));
     expect(onChange).toHaveBeenCalledWith({ ...settings, defaultPreset: 4 });
+  });
+
+  it("suggests two at once only where the test found it faster", () => {
+    const fast = { ...slowCard, suggested: 5, atOnce: 2 };
+    expect(suggestion(fast, settings)).toEqual({ label: "Use 2 Proteus at once", change: { proteusAtOnce: 2 } });
+    expect(suggestion({ ...fast, suggested: 4 }, settings)?.label).toBe("Use preset 4 and 2 Proteus at once");
+    expect(suggestion(fast, { ...settings, proteusAtOnce: 2 })).toBeNull();
+    expect(suggestion(slowCard, { ...settings, defaultPreset: 4, proteusAtOnce: 2 })?.change).toEqual({ proteusAtOnce: 1 });
   });
 
   it("says why it couldn't run", async () => {

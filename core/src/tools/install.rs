@@ -1,4 +1,4 @@
-//! Installing and updating tools: winget, pip, GitHub/GitLab release lookups, downloads and
+//! Installing and updating tools: winget, pip, GitHub release lookups, downloads and
 //! archive extraction (`Invoke-Winget`, `Initialize-WingetTool`, `Invoke-PipInstall`).
 
 use std::ffi::OsString;
@@ -292,7 +292,7 @@ impl Installer<'_> {
         })
     }
 
-    /// GET a JSON API (GitHub, GitLab).
+    /// GET a JSON API (GitHub, PyPI).
     pub fn http_json(&self, url: &str) -> Result<Value> {
         let out = self.runner.output(
             &self.curl()?,

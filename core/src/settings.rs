@@ -25,7 +25,7 @@ pub const SD_BLEND: f64 = 0.3;
 pub const DEFAULT_SVT_PARAMS: &str = "enable-qm=1:qm-min=0:chroma-qm-min=4:enable-variance-boost=1:variance-boost-strength=3:adaptive-film-grain=1:film-grain=2";
 /// The live-action settings, used with CRF 14 and the SSIM tune.
 pub const LIVE_SVT_PARAMS: &str = "enable-qm=1:qm-min=2:chroma-qm-min=8:qp-scale-compress-strength=1:variance-boost-strength=2:adaptive-film-grain=1:film-grain=4";
-/// HandBrakeCLI's SVT-AV1 tunes (`--encoder-tune-list svt_av1_10bit`, HandBrake 1.11.2).
+/// HandBrakeCLI's SVT-AV1 tunes (`--encoder-tune-list svt_av1_10bit`, HandBrake 1.12.0).
 const TUNES: &[&str] = &["", "vq", "psnr", "ssim", "iq", "ms-ssim", "fastdecode"];
 
 /// Keys allowed in `upscale-settings.json` (`$allowedSettings`).
@@ -63,6 +63,7 @@ pub const FILE_KEYS: &[&str] = &[
     "DeleteSource",
     "ReplaceSource",
     "Vmaf",
+    "TargetVmaf",
     "TracksOnly",
     "DropLossless",
     "RebuildDdPlus",
@@ -192,6 +193,8 @@ pub struct Settings {
     pub delete_source: bool,
     /// Measure VMAF after an encode-only job (the encode against its source).
     pub vmaf: bool,
+    /// Find the CRF that gives each show this VMAF ([`crate::target`]); 0 = use `crf`.
+    pub target_vmaf: f64,
     /// Tracks only: the audio and subtitles get the usual treatment (languages kept, DD+
     /// companions, names, defaults and order) and the video is copied as it is, not encoded.
     pub tracks_only: bool,
@@ -258,6 +261,7 @@ impl Default for Settings {
             picture_check: true,
             delete_source: false,
             vmaf: false,
+            target_vmaf: 0.0,
             tracks_only: false,
             drop_lossless: false,
             keep_audio_titles: false,
@@ -426,6 +430,13 @@ impl Settings {
             "PictureCheck" => self.picture_check = as_bool(v)?,
             "DeleteSource" => self.delete_source = as_bool(v)?,
             "Vmaf" => self.vmaf = as_bool(v)?,
+            "TargetVmaf" => {
+                let t = as_f64(v)?;
+                if t != 0.0 && !(70.0..=99.0).contains(&t) {
+                    return Err("a quality target is from 70 to 99 (0 = off)".into());
+                }
+                self.target_vmaf = t;
+            }
             "TracksOnly" => self.tracks_only = as_bool(v)?,
             "DropLossless" => self.drop_lossless = as_bool(v)?,
             "KeepAudioTitles" => self.keep_audio_titles = as_bool(v)?,

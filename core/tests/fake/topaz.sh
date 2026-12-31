@@ -2,6 +2,7 @@
 # Stands in for "wine ffmpeg.exe" in tests: runs FAKE_FFMPEG with Topaz's filter replaced, so
 # the whole Topaz route can run on a machine without a graphics card or a licence.
 # FAKE_TOPAZ picks what it does: ok, black (a broken picture) or watermark (signed out).
+# FAKE_LOG is a file that gets a line when each run starts and ends.
 # The self-test (the only call with a test pattern as input) always gets a good answer.
 set -euo pipefail
 shift # ffmpeg.exe
@@ -16,4 +17,7 @@ args=()
 for a in "$@"; do
     args+=("$(sed -E "s/tvai_up=[^,]*/$filter/" <<<"$a")")
 done
-exec "$FAKE_FFMPEG" "${args[@]}"
+[ -z "${FAKE_LOG:-}" ] && exec "$FAKE_FFMPEG" "${args[@]}"
+echo start >>"$FAKE_LOG"
+"$FAKE_FFMPEG" "${args[@]}"
+echo end >>"$FAKE_LOG"

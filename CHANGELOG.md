@@ -2,6 +2,49 @@
 
 Every Upscale release, newest first. Each section is the release's notes from `.github/release-notes/`, as shown on GitHub and in the app's update banner.
 
+## v0.16.0
+
+**Upscale now keeps Dolby Vision and HDR10+ through a 4K upscale, and can work by itself.** Pick a quality instead of a CRF, let a folder fill the queue, and see how long everything will take before you start.
+
+**Windows: ready.** **macOS (Apple Silicon): ready.** **Linux (x86_64): ready.**
+
+#### Quality
+
+- **Quality target.** In the Add sheet's options, give a VMAF score instead of a CRF. Upscale encodes samples of the show at a few CRFs, uses the highest that reaches the score, and keeps it for every episode of that show. The usual CRF 16 scores about 97. HDR and HandBrake files keep the CRF.
+- **Dolby Vision and HDR10+ are upscaled too** (Windows and Linux). 1080p HEVC with Dolby Vision profile 7 or 8, or with HDR10+, now goes to 4K with Topaz, and each frame keeps its own information. Dolby Vision profile 5 still stays at its own size.
+- **Compare Proteus settings in motion.** Besides one frame, the comparison can play a moment of the video with each setting, to see flicker and crawling lines.
+
+#### Queue
+
+- **Watch folder** (Settings → Watch folder). New videos in it are queued once they've finished copying, with the Proteus preset saved for their show. The queue can start by itself for them. Videos already in the folder are left alone.
+- **Time and size before you start.** Waiting files show about how long they'll take, and the queue shows the total. The first guess comes from the speed test, later ones from files finished on this computer. Sizes appear once files like them have been encoded.
+
+#### Speed
+
+- **No pause between pieces.** The next piece of an upscale starts while the last one finishes. It used to stand still for about 5 seconds each time.
+- **Two Proteus at once**, for very fast graphics cards (Settings → Speed). The speed test tries it and suggests it only if it helps.
+- **SVT-AV1 4.3** encodes 2 to 7% faster at the same size and quality.
+
+#### Fixes and tools
+
+- **Lost Dolby Vision or HDR10+ is noticed.** If a finished file lacks what its source had, the queue says so and the original is never deleted or replaced.
+- **HandBrake's own build on Linux.** Upscale now downloads it for 4K films, because Arch's HandBrake 1.12 package drops Dolby Vision. On systems too old to run it, the distribution's HandBrake is used, as before.
+- **Much less memory while analysing 1080p anime**: about 1.6 GB instead of 8 GB.
+- VapourSynth R83, BestSource 23, HandBrake 1.12, 7-Zip 26.07 and FFmpeg 9.1. Real-CUGAN on Windows keeps VapourSynth R79, the newest it works with.
+- `upscale-cli testset` measures Proteus settings on your own clips.
+
+#### Coming from 0.13
+
+0.14 and 0.15 weren't released on their own, so this version brings their changes too. The [changelog](https://github.com/rgbcoder001/Upscale/blob/main/CHANGELOG.md) has them in full.
+
+- **Linux (0.14).** An AppImage, with Topaz Proteus running through Wine. Set Topaz up from Settings → Topaz Video AI, with your own licence.
+- **Anime (Topaz) always uses Proteus (0.14)**, SD included, also for jobs already in the queue. `{"AutoPick": true}` in a job's Advanced settings brings back the choice per show.
+- **Colours match the source (0.14).** Reds and greens came out slightly off when FFmpeg did the AV1 encoding.
+- **Every encode's picture is checked (0.15)** against the source, and Topaz watermarks stop the encode.
+- **Proteus sliders, presets and a comparison on one frame (0.15).**
+- **1080p HDR10 and HLG are upscaled to 4K (0.15)** and stay HDR.
+- **Films encoded with HandBrake resume (0.15)** after a crash or a restart.
+
 ## v0.15.0
 
 **Upscale now checks the picture of every encode, and gives you Proteus's real controls.** It also upscales HDR10, resumes films, times your computer and sets up Topaz on Linux from Settings.

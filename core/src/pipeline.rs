@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
+use futures_util::stream::FuturesUnordered;
 use futures_util::{StreamExt, stream};
 use regex::Regex;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt};
@@ -22,6 +23,7 @@ use crate::cmd::{self, NewTrack};
 use crate::color::video_color;
 use crate::disk::{GB, free_space, space_needed, temp_needed};
 use crate::event::{Event, Stage};
+use crate::hdr::Dynamic;
 use crate::log::Log;
 use crate::picture;
 use crate::plan::{FilePlan, Route};
@@ -44,6 +46,8 @@ pub struct Control {
     paused: watch::Sender<bool>,
     cancelled: watch::Sender<bool>,
     stop_after: AtomicBool,
+    /// Paused at some time since [`Control::take_was_paused`].
+    was_paused: AtomicBool,
 }
 
 impl Control {
@@ -52,11 +56,17 @@ impl Control {
             paused: watch::Sender::new(false),
             cancelled: watch::Sender::new(false),
             stop_after: AtomicBool::new(false),
+            was_paused: AtomicBool::new(false),
         })
     }
     /// Pauses the video stage by not reading frames (GPU memory stays allocated).
     pub fn pause(&self) {
+        self.was_paused.store(true, Ordering::Relaxed);
         self.paused.send_replace(true);
+    }
+    /// Whether it was paused, or still is, since the last time this was asked.
+    pub(crate) fn take_was_paused(&self) -> bool {
+        self.was_paused.swap(false, Ordering::Relaxed) || self.is_paused()
     }
     pub fn resume(&self) {
         self.paused.send_replace(false);
@@ -107,10 +117,28 @@ pub struct RunEnv<'a> {
     pub restart: bool,
     /// Chunks encoded at the same time on encode-only jobs (1–3; 1 = one after another).
     pub parallel_chunks: u32,
+    /// Chunks upscaled with Topaz at the same time (1–2).
+    pub proteus_at_once: u32,
 }
 
 /// The most chunks encoded at once.
 pub const MAX_PARALLEL_CHUNKS: u32 = 3;
+/// The most chunks upscaled with Topaz at once.
+pub const MAX_PROTEUS: u32 = 2;
+
+/// Topaz takes this long to its first frame, which the next chunk can spend while the current
+/// one's last frames are made.
+const TOPAZ_START: f64 = 5.0;
+
+/// Whether another chunk may start. `left` has the frames still to come of each chunk that is
+/// running. With `overlap` (frames), one more may start once a running chunk is that close to
+/// its end: the GPU is about to be free, and only its encoder and checks are still to finish.
+fn may_start(left: &[u64], at_once: usize, overlap: Option<u64>) -> bool {
+    match overlap {
+        None => left.len() < at_once,
+        Some(near) => left.len() <= at_once && left.iter().filter(|l| **l > near).count() < at_once,
+    }
+}
 
 /// One line of the summary.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,7 +149,8 @@ pub struct JobResult {
 }
 
 enum Outcome {
-    Done(PathBuf),
+    /// The file, and what the user should know about it.
+    Done(PathBuf, Option<String>),
     Skipped(String),
     Failed(String),
     /// Not enough disk space: the batch stops.
@@ -263,6 +292,29 @@ async fn run_logged(
         status = child.wait() => Ok(status?.code()),
         _ = control.wait_cancelled() => { group.kill(); Err(JobError::Cancelled) }
     }
+}
+
+/// `words`, then `files`, as arguments.
+fn os_args(words: &[&str], files: &[&Path]) -> Vec<OsString> {
+    let files = files.iter().map(|f| f.as_os_str().to_owned());
+    words.iter().map(OsString::from).chain(files).collect()
+}
+
+/// The scene-by-scene HDR that `source` has and `made` doesn't.
+fn lost_hdr(source: &crate::probe::SourceInfo, made: &crate::probe::SourceInfo) -> Option<String> {
+    let lost: Vec<&str> = [
+        (source.dv_profile.is_some() && made.dv_profile.is_none()).then_some("Dolby Vision"),
+        (source.hdr10_plus && !made.hdr10_plus).then_some("HDR10+"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    (!lost.is_empty()).then(|| lost.join(" or "))
+}
+
+/// Where the source's Dolby Vision and HDR10+ wait for the encode of `base`.
+fn hdr_dir(temp: &Path, base: &str) -> PathBuf {
+    temp.join(format!("{base}.hdr"))
 }
 
 /// Runs a command and captures stdout and stderr.
@@ -563,6 +615,7 @@ impl RunEnv<'_> {
     /// Upscale route: vspipe [→ Topaz] → pump → SVT-AV1. Returns the encoder's exit code.
     /// `shared` is the frame counter of a chunk encoded alongside others: the caller reports
     /// progress for all of them, so this encode doesn't.
+    #[allow(clippy::too_many_arguments)]
     async fn upscale_video(
         &self,
         p: &FilePlan,
@@ -571,6 +624,7 @@ impl RunEnv<'_> {
         span: Span,
         ep: &EpisodeLog<'_>,
         shared: Option<&AtomicU64>,
+        dynamic: Option<(&Dynamic, u64)>,
     ) -> Result<Option<i32>, JobError> {
         let s = &self.batch.resolved.settings;
         // A job that fails is better than a panic that takes the app (and the queue) with it:
@@ -585,10 +639,21 @@ impl RunEnv<'_> {
             (false, _) => None,
         };
         let vc = p.color();
-        let enc = &self.tools.encoder;
-        let enc_args = match enc.kind {
-            EncoderKind::SvtApp => cmd::svt_app_args(s, &vc, video_out),
-            EncoderKind::Ffmpeg => cmd::ffmpeg_svt_args(s, &vc, video_out),
+        let dolby = dynamic.and_then(|(d, from)| d.stand_in(from, (p.out_w, p.out_h)));
+        // Only ffmpeg can write Dolby Vision
+        let (enc_path, enc_args) = match self.tools.encoder.kind {
+            EncoderKind::SvtApp if dolby.is_none() => (
+                &self.tools.encoder.path,
+                cmd::svt_app_args(s, &vc, video_out),
+            ),
+            EncoderKind::SvtApp => (
+                &self.tools.ffmpeg,
+                cmd::ffmpeg_svt_args(s, &vc, dolby, video_out),
+            ),
+            EncoderKind::Ffmpeg => (
+                &self.tools.encoder.path,
+                cmd::ffmpeg_svt_args(s, &vc, dolby, video_out),
+            ),
         };
         ep.raw("--- vspipe output ---");
         let group = ProcessGroup::new()?;
@@ -637,7 +702,7 @@ impl RunEnv<'_> {
             Box::new(vs_out)
         };
 
-        let mut encoder = command(&enc.path, &enc_args)
+        let mut encoder = command(enc_path, &enc_args)
             .stdin(Stdio::piped())
             .stdout(ep.stdio()?)
             .stderr(ep.stdio()?)
@@ -721,7 +786,16 @@ impl RunEnv<'_> {
                     ep.raw("No new frame for too long: stopped.");
                     return Err(stall_error("The upscale"));
                 }
-                Ok(status?.code())
+                let code = status?.code();
+                if let Some((Dynamic { plus: Some(plus), .. }, from)) = dynamic
+                    && code == Some(0)
+                {
+                    crate::hdr::add_hdr10_plus(
+                        video_out,
+                        plus.get(from as usize..).unwrap_or_default(),
+                    )?;
+                }
+                Ok(code)
             }
             _ = self.control.wait_cancelled() => { group.kill(); Err(JobError::Cancelled) }
         }
@@ -976,10 +1050,13 @@ impl RunEnv<'_> {
         Ok(picture::compare(&r?.1))
     }
 
-    /// An upscale keeps the GPU busy with one chunk; a second would only compete for it.
+    /// An upscale mostly keeps the GPU busy with one chunk; a second only helps where the speed
+    /// test said so.
     fn chunks_at_once(&self, p: &FilePlan) -> u32 {
         let s = &self.batch.resolved.settings;
-        if p.upscale || s.use_topaz() {
+        if s.use_topaz() {
+            self.proteus_at_once.clamp(1, MAX_PROTEUS)
+        } else if p.upscale {
             1
         } else {
             self.parallel_chunks.clamp(1, MAX_PARALLEL_CHUNKS)
@@ -999,6 +1076,7 @@ impl RunEnv<'_> {
         span: Span,
         ep: &EpisodeLog<'_>,
         shared: Option<&AtomicU64>,
+        dynamic: Option<&Dynamic>,
     ) -> Result<Result<(), String>, JobError> {
         let s = &self.batch.resolved.settings;
         let first = if s.frames > 0 { p.start } else { 0 };
@@ -1007,7 +1085,17 @@ impl RunEnv<'_> {
         let _ = std::fs::remove_file(&ivf);
         ep.info(&format!("  Chunk {}/{n}: frames {a}-{}", i + 1, b - 1));
         let args = cmd::with_range(script_args, first + a as i64, len);
-        let code = self.upscale_video(p, &args, &ivf, span, ep, shared).await?;
+        let code = self
+            .upscale_video(
+                p,
+                &args,
+                &ivf,
+                span,
+                ep,
+                shared,
+                dynamic.map(|d| (d, first as u64 + a)),
+            )
+            .await?;
         if code != Some(0) || !ivf.is_file() {
             return Ok(Err(format!(
                 "encoder exited with {} in chunk {} (details in the episode log)",
@@ -1049,6 +1137,7 @@ impl RunEnv<'_> {
         done_frames: u64,
         at_once: usize,
         ep: &EpisodeLog<'_>,
+        dynamic: Option<&Dynamic>,
     ) -> Result<Result<(), String>, JobError> {
         let n = work_chunks(work, pending);
         let counters: Vec<AtomicU64> = (0..n).map(|_| AtomicU64::new(0)).collect();
@@ -1076,6 +1165,7 @@ impl RunEnv<'_> {
                         span,
                         ep,
                         Some(&counters[i]),
+                        dynamic,
                     )
                     .await;
                 if matches!(r, Ok(Ok(()))) {
@@ -1084,15 +1174,41 @@ impl RunEnv<'_> {
                 r
             }));
         }
-        let encodes = stream::iter(jobs).buffer_unordered(at_once);
+        let overlap = self.batch.resolved.settings.use_topaz();
+        // Frames per second of all chunks together, from the report below
+        let speed = AtomicU64::new(0);
         let run = async {
-            tokio::pin!(encodes);
-            while let Some(r) = encodes.next().await {
-                if let Err(why) = r? {
-                    return Ok(Err(why));
+            let mut waiting = pending.iter().zip(jobs).peekable();
+            let mut encodes = FuturesUnordered::new();
+            let mut running: Vec<(usize, u64)> = Vec::new();
+            loop {
+                let near = overlap.then(|| {
+                    let fps = speed.load(Ordering::Relaxed) as f64 / 100.0;
+                    (fps / at_once as f64 * TOPAZ_START) as u64
+                });
+                let left: Vec<u64> = running
+                    .iter()
+                    .map(|&(i, len)| len.saturating_sub(counters[i].load(Ordering::Relaxed)))
+                    .collect();
+                if waiting.peek().is_some() && may_start(&left, at_once, near) {
+                    let (&(i, a, b), job) = waiting.next().expect("peeked");
+                    running.push((i, b - a));
+                    encodes.push(async move { (i, job.await) });
+                    continue;
+                }
+                if encodes.is_empty() {
+                    return Ok(Ok(()));
+                }
+                tokio::select! {
+                    Some((i, r)) = encodes.next() => {
+                        running.retain(|c| c.0 != i);
+                        if let Err(why) = r? {
+                            return Ok(Err(why));
+                        }
+                    }
+                    () = tokio::time::sleep(Duration::from_millis(500)) => {}
                 }
             }
-            Ok(Ok(()))
         };
         // Progress for the whole file: every chunk's frames, and the size of every chunk file
         let report = async {
@@ -1105,6 +1221,7 @@ impl RunEnv<'_> {
                 let fresh: u64 = counters.iter().map(|c| c.load(Ordering::Relaxed)).sum();
                 let done = done_frames + fresh;
                 let fps = rate.add(start.elapsed().as_secs_f64(), fresh);
+                speed.store((fps * 100.0) as u64, Ordering::Relaxed);
                 let size: u64 = files
                     .iter()
                     .map(|f| std::fs::metadata(f).map(|m| m.len()).unwrap_or(0))
@@ -1398,8 +1515,175 @@ impl RunEnv<'_> {
         Ok(Ok(()))
     }
 
+    /// What the source says about its Dolby Vision and HDR10+, frame by frame, for an upscale of
+    /// `expected` frames at `rate`. `None` when there is none, or it can't be carried over: the
+    /// upscale is then plain HDR10 or HLG, which every such film also is.
+    async fn dynamic_hdr(
+        &self,
+        p: &FilePlan,
+        expected: u64,
+        rate: &str,
+        base: &str,
+        ep: &EpisodeLog<'_>,
+    ) -> Result<Option<Dynamic>, JobError> {
+        if !p.upscale || (p.src.dv_profile.is_none() && !p.src.hdr10_plus) {
+            return Ok(None);
+        }
+        ep.info("  Reading Dolby Vision / HDR10+ from the source ...");
+        let dir = hdr_dir(&self.temp_dir, base);
+        let _ = std::fs::remove_dir_all(&dir);
+        match self.read_dynamic(p, expected, rate, &dir, ep).await {
+            Ok(d) => {
+                let kinds: Vec<&str> = [
+                    d.dolby.is_some().then_some("Dolby Vision"),
+                    d.plus.is_some().then_some("HDR10+"),
+                ]
+                .into_iter()
+                .flatten()
+                .collect();
+                ep.info(&format!("  {} for every frame", kinds.join(" and ")));
+                Ok(Some(d))
+            }
+            Err(JobError::Cancelled) => Err(JobError::Cancelled),
+            Err(JobError::Io(e)) => {
+                ep.warn(&format!(
+                    "Dolby Vision / HDR10+ can't be kept in this upscale ({e}); it will be plain {}.",
+                    p.color().label
+                ));
+                Ok(None)
+            }
+        }
+    }
+
+    async fn read_dynamic(
+        &self,
+        p: &FilePlan,
+        expected: u64,
+        rate: &str,
+        dir: &Path,
+        ep: &EpisodeLog<'_>,
+    ) -> Result<Dynamic, JobError> {
+        let fail = |why: String| JobError::Io(std::io::Error::other(why));
+        let whole = self.batch.resolved.settings.frames == 0;
+        let needed = if whole { 0 } else { p.start as u64 } + expected;
+        let enough = |kind: &str, n: u64| {
+            if n < needed || (whole && n != needed) {
+                return Err(fail(format!("{kind} covers {n} of {needed} frames")));
+            }
+            Ok(n)
+        };
+        let run = async |exe: &Path, args: Vec<OsString>| -> Result<String, JobError> {
+            let (code, out, err) = run_capture(exe, &args, &self.control).await?;
+            if code != Some(0) {
+                ep.raw(&format!("{out}{err}"));
+                let name = exe.file_stem().unwrap_or_default().to_string_lossy();
+                return Err(fail(format!("{name} failed, details in the episode log")));
+            }
+            Ok(out)
+        };
+        // The source's HEVC goes to both tools through a pipe: a copy would be as big as the film
+        let read = async |exe: &Path, args: Vec<OsString>| -> Result<(), JobError> {
+            let group = ProcessGroup::new()?;
+            let mut source = command(&self.tools.ffmpeg, &cmd::hevc_args(&p.file.path))
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(ep.stdio()?)
+                .spawn()?;
+            group.add(&source)?;
+            let input = source.stdout.take().expect("piped").try_into()?;
+            let r = run_bytes(exe, &args, input, &self.control).await;
+            group.kill();
+            let _ = source.wait().await;
+            let (code, out, err) = r?;
+            if code != Some(0) {
+                ep.raw(&format!("{}{err}", String::from_utf8_lossy(&out)));
+                return Err(fail("the source's metadata can't be read".into()));
+            }
+            Ok(())
+        };
+        let install = |init: fn(&Installer) -> crate::Result<PathBuf>| {
+            let _lock = crate::tools::private::INSTALL_LOCK
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            init(self.installer).map_err(|e| fail(e.to_string()))
+        };
+        std::fs::create_dir_all(dir)?;
+        let file = |name: &str| dir.join(name);
+        let mut found = Dynamic {
+            rate: rate.into(),
+            ..Dynamic::default()
+        };
+        // Tiny black videos carry both: the tools write into HEVC, one entry per frame
+        let blank = async |frames: u64, to: &Path| {
+            run(&self.tools.ffmpeg, cmd::stand_in_args(frames, to)).await
+        };
+
+        if p.src.hdr10_plus {
+            let tool = install(crate::tools::private::init_hdr10plus)?;
+            let (json, plain, full) = (file("plus.json"), file("plus-0.hevc"), file("plus-1.hevc"));
+            read(&tool, os_args(&["extract", "-", "-o"], &[&json])).await?;
+            let list: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&json)?).map_err(|e| fail(e.to_string()))?;
+            let n = list["SceneInfo"].as_array().map_or(0, Vec::len) as u64;
+            enough("HDR10+", n)?;
+            blank(n, &plain).await?;
+            let mut args = os_args(&["inject", "-i"], &[&plain]);
+            args.extend(os_args(&["-j"], &[&json]));
+            args.extend(os_args(&["-o"], &[&full]));
+            run(&tool, args).await?;
+            let blocks = crate::hdr::hdr10_plus_blocks(&std::fs::read(&full)?);
+            enough("HDR10+", blocks.len() as u64)?;
+            found.plus = Some(blocks);
+        }
+        if let Some(profile) = p.src.dv_profile {
+            let tool = install(crate::tools::private::init_dovi)?;
+            let (rpu, edited) = (file("dolby.rpu"), file("dolby-fit.rpu"));
+            // Profile 7 (discs) has a second layer AV1 can't have: made 8.1, as HandBrake does
+            let mode: &[&str] = if profile == 7 { &["-m", "2"] } else { &[] };
+            let mut args = os_args(mode, &[]);
+            args.extend(os_args(&["extract-rpu", "-", "-o"], &[&rpu]));
+            read(&tool, args).await?;
+            let info = run(&tool, os_args(&["info", "-s", "-i"], &[&rpu])).await?;
+            let n = enough("Dolby Vision", crate::hdr::rpu_frames(&info).unwrap_or(0))?;
+            // Its black bars are in the source's pixels
+            let (bars, fit) = (file("bars.json"), file("bars-fit.json"));
+            let mut out = OsString::from("level5=");
+            out.push(&bars);
+            let mut args = os_args(&["export", "-i"], &[&rpu]);
+            args.extend(["-d".into(), out]);
+            run(&tool, args).await?;
+            let edits: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&bars)?).map_err(|e| fail(e.to_string()))?;
+            let crop = p.crop.unwrap_or_default();
+            let left = |size: u32, cut: u32| size.saturating_sub(cut).max(1) as f64;
+            let scale = (
+                p.out_w as f64 / left(p.src.width, crop.l + crop.r),
+                p.out_h as f64 / left(p.src.height, crop.t + crop.b),
+            );
+            let edits = crate::hdr::fit_active_area(edits, crop, scale);
+            std::fs::write(&fit, edits.to_string())?;
+            let mut args = os_args(&["editor", "-i"], &[&rpu]);
+            args.extend(os_args(&["-j"], &[&fit]));
+            args.extend(os_args(&["-o"], &[&edited]));
+            run(&tool, args).await?;
+            let (plain, full, video) = (file("dv-0.hevc"), file("dv-1.hevc"), file("dolby.mkv"));
+            blank(n, &plain).await?;
+            let mut args = os_args(&["inject-rpu", "-i"], &[&plain]);
+            args.extend(os_args(&["-r"], &[&edited]));
+            args.extend(os_args(&["-o"], &[&full]));
+            run(&tool, args).await?;
+            let mut args = os_args(&["-q", "-o"], &[&video]);
+            let fps = format!("0:{}p", crate::hdr::STAND_IN_FPS);
+            args.extend(os_args(&["--default-duration", &fps], &[&full]));
+            run(&self.tools.mkvmerge, args).await?;
+            found.dolby = Some(video);
+        }
+        Ok(found)
+    }
+
     /// Chunked upscale: encodes the chunks that aren't done yet, then joins them into
     /// `video_out`. `Ok(Err(reason))` is a failed job.
+    #[allow(clippy::too_many_arguments)]
     async fn chunked_video(
         &self,
         p: &FilePlan,
@@ -1408,13 +1692,19 @@ impl RunEnv<'_> {
         base: &str,
         video_out: &Path,
         ep: &EpisodeLog<'_>,
+        dynamic: Option<&Dynamic>,
     ) -> Result<Result<(), String>, JobError> {
         let s = &self.batch.resolved.settings;
         let enc = &self.tools.encoder;
         let vc = p.color();
         let enc_args = match enc.kind {
             EncoderKind::SvtApp => cmd::svt_app_args(s, &vc, Path::new("chunk.ivf")),
-            EncoderKind::Ffmpeg => cmd::ffmpeg_svt_args(s, &vc, Path::new("chunk.ivf")),
+            EncoderKind::Ffmpeg => cmd::ffmpeg_svt_args(s, &vc, None, Path::new("chunk.ivf")),
+        };
+        // Pieces with and without the scene-by-scene HDR don't mix
+        let carried = match dynamic {
+            Some(d) => format!("{} {}", d.dolby.is_some(), d.plus.is_some()),
+            None => String::new(),
         };
         let joined = |a: &[OsString]| {
             a.iter()
@@ -1430,6 +1720,7 @@ impl RunEnv<'_> {
             enc.path.to_string_lossy().as_bytes(),
             enc.version.to_string().as_bytes(),
             expected.to_string().as_bytes(),
+            carried.as_bytes(),
         ]);
         let work = WorkDir::new(&self.temp_dir, base);
         let state = match work.load(&key) {
@@ -1485,8 +1776,10 @@ impl RunEnv<'_> {
         }
 
         let at_once = self.chunks_at_once(p) as usize;
-        if at_once > 1 && pending.len() > 1 {
-            ep.info(&format!("  Encoding {at_once} chunks at a time"));
+        if (at_once > 1 || s.use_topaz()) && pending.len() > 1 {
+            if at_once > 1 {
+                ep.info(&format!("  Encoding {at_once} chunks at a time"));
+            }
             if let Err(why) = self
                 .parallel_chunks(
                     p,
@@ -1497,6 +1790,7 @@ impl RunEnv<'_> {
                     offset,
                     at_once,
                     ep,
+                    dynamic,
                 )
                 .await?
             {
@@ -1511,7 +1805,7 @@ impl RunEnv<'_> {
                     chunk: Some((i as u32 + 1, n as u32)),
                 };
                 if let Err(why) = self
-                    .encode_chunk(p, script_args, &work, (i, a, b), n, span, ep, None)
+                    .encode_chunk(p, script_args, &work, (i, a, b), n, span, ep, None, dynamic)
                     .await?
                 {
                     return Ok(Err(why));
@@ -1701,13 +1995,7 @@ impl RunEnv<'_> {
                 _ => {}
             }
             if self.tools.handbrake.is_none() {
-                let links: Vec<PathBuf> = crate::tools::winget_links()
-                    .map(|d| d.join(crate::tools::exe("HandBrakeCLI")))
-                    .into_iter()
-                    .collect();
-                let hb = self
-                    .installer
-                    .system_tool(crate::tools::install::HANDBRAKE, "HandBrakeCLI", &links)
+                let hb = crate::tools::set::handbrake(self.installer)
                     .map_err(|e| JobError::Io(std::io::Error::other(e.to_string())))?;
                 let version = self
                     .runner
@@ -1827,10 +2115,21 @@ impl RunEnv<'_> {
             };
             ep.info(&format!("  Expected frames: {expected}"));
 
+            let rate = crate::tools::vapoursynth::info_rate(&info).unwrap_or("24");
+            let dynamic = self.dynamic_hdr(p, expected, rate, base, ep).await?;
+
             // ── 2. upscale + AV1 encode ──
             if uses_chunks(s, p) {
                 if let Err(why) = self
-                    .chunked_video(p, &script_args, expected, base, video_out, ep)
+                    .chunked_video(
+                        p,
+                        &script_args,
+                        expected,
+                        base,
+                        video_out,
+                        ep,
+                        dynamic.as_ref(),
+                    )
                     .await?
                 {
                     return fail(why);
@@ -1840,7 +2139,17 @@ impl RunEnv<'_> {
             } else {
                 self.stage(&p.file.name, Stage::Video);
                 let code = self
-                    .upscale_video(p, &script_args, video_out, Span::whole(expected), ep, None)
+                    .upscale_video(
+                        p,
+                        &script_args,
+                        video_out,
+                        Span::whole(expected),
+                        ep,
+                        None,
+                        dynamic
+                            .as_ref()
+                            .map(|d| (d, if s.frames > 0 { p.start as u64 } else { 0 })),
+                    )
                     .await?;
                 whole = Some(script_args);
                 (expected, code)
@@ -2142,6 +2451,7 @@ impl RunEnv<'_> {
         }
         // The chunks are in the finished file now
         WorkDir::new(&self.temp_dir, base).remove();
+        let _ = std::fs::remove_dir_all(hdr_dir(&self.temp_dir, base));
 
         // ── 8. comparison screenshots (upscaled files) ──
         if !passthrough && !tracks_only {
@@ -2163,12 +2473,31 @@ impl RunEnv<'_> {
         }
 
         // ── 9. DeleteSource / ReplaceSource: the comparisons were the last use of the source ──
+        let dynamic = p.src.dv_profile.is_some() || p.src.hdr10_plus;
+        let lost = if dynamic && p.route != Route::Tracks {
+            let made = crate::probe::probe_source(self.runner, &self.tools.ffprobe, mkv)
+                .unwrap_or_default();
+            lost_hdr(&p.src, &made)
+        } else {
+            None
+        };
+        if let Some(lost) = lost {
+            let mut note = format!("The new file has no {lost}, which the source has");
+            if p.route == Route::Handbrake {
+                note.push_str(": this HandBrake was built without it");
+            }
+            if s.delete_source || s.replace_source {
+                note.push_str(". The original was kept");
+            }
+            ep.warn(&format!("{note}."));
+            return Ok(Outcome::Done(mkv.to_path_buf(), Some(note)));
+        }
         if (s.delete_source || s.replace_source)
             && let Some(replaced) = self.remove_source(p, mkv, ep).await?
         {
-            return Ok(Outcome::Done(replaced));
+            return Ok(Outcome::Done(replaced, None));
         }
-        Ok(Outcome::Done(mkv.to_path_buf()))
+        Ok(Outcome::Done(mkv.to_path_buf(), None))
     }
 
     /// VMAF of the finished file against its source, logged and sent as [`Event::Quality`].
@@ -2461,6 +2790,7 @@ impl RunEnv<'_> {
         {
             Ok(o) => o,
             Err(JobError::Cancelled) => {
+                let _ = std::fs::remove_dir_all(hdr_dir(&self.temp_dir, &base));
                 // Partial outputs of a cancelled job are deleted, chunks included. Killed
                 // processes release their files a moment later on Windows, so retry for a few seconds.
                 for _ in 0..50 {
@@ -2490,7 +2820,7 @@ impl RunEnv<'_> {
         };
         match &outcome {
             Outcome::Failed(why) => ep.warn(&format!("{}: {why}", p.file.name)),
-            Outcome::Done(out) => ep.info(&format!(
+            Outcome::Done(out, _) => ep.info(&format!(
                 "  Done in {} -> {}",
                 hms(start.elapsed()),
                 out.display()
@@ -2517,7 +2847,7 @@ impl RunEnv<'_> {
                 hms(took)
             };
             let (result, event) = match outcome {
-                Outcome::Done(output) => {
+                Outcome::Done(output, note) => {
                     done += 1;
                     (
                         "done".to_string(),
@@ -2525,6 +2855,7 @@ impl RunEnv<'_> {
                             job_id: id,
                             output,
                             seconds: took.as_secs(),
+                            note,
                         },
                     )
                 }
@@ -2612,6 +2943,39 @@ impl RunEnv<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lost_dolby_vision_and_hdr10_plus_are_noticed() {
+        let info = |dv_profile, hdr10_plus| crate::probe::SourceInfo {
+            dv_profile,
+            hdr10_plus,
+            ..Default::default()
+        };
+        let both = info(Some(8), true);
+        // AV1 has a profile of its own
+        assert_eq!(lost_hdr(&both, &info(Some(10), true)), None);
+        assert_eq!(lost_hdr(&info(None, false), &info(None, false)), None);
+        assert_eq!(
+            lost_hdr(&both, &info(None, true)).as_deref(),
+            Some("Dolby Vision")
+        );
+        assert_eq!(
+            lost_hdr(&both, &info(None, false)).as_deref(),
+            Some("Dolby Vision or HDR10+")
+        );
+    }
+
+    #[test]
+    fn the_next_chunk_starts_as_one_ends() {
+        // Side by side, without overlap
+        assert!(may_start(&[], 1, None) && !may_start(&[0], 1, None));
+        assert!(may_start(&[900], 2, None) && !may_start(&[900, 0], 2, None));
+        // Topaz: one at a time, and one more near its end
+        assert!(may_start(&[], 1, Some(20)));
+        assert!(!may_start(&[900], 1, Some(20)) && may_start(&[20], 1, Some(20)));
+        assert!(!may_start(&[0, 0], 1, Some(20)), "never three pipelines");
+        assert!(!may_start(&[900, 800], 2, Some(20)) && may_start(&[900, 3], 2, Some(20)));
+    }
 
     #[test]
     fn frame_rate_check() {

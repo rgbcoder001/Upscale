@@ -14,6 +14,7 @@ use serde_json::{Map, Value};
 use crate::batch::{self, Batch};
 use crate::chunks;
 use crate::claim::{BUSY_PREFIX, held_elsewhere, host_name};
+use crate::estimate::{self, Estimate, Past};
 use crate::event::{Event, Stage};
 use crate::files::{VideoFile, is_video, list_videos};
 use crate::gpu::{GpuChoice, list_gpus, pick_gpu};
@@ -70,10 +71,18 @@ pub struct AppSettings {
     /// Chunks of an encode-only job (Anime AV1) encoded at the same time on this computer
     /// (1–3). Several SVT-AV1 encoders can use more of a many-core CPU than one.
     pub parallel_chunks: u32,
+    /// Chunks upscaled with Topaz at the same time on this computer (1–2).
+    pub proteus_at_once: u32,
     /// The AV1 preset the Add sheet starts with; `None` = the engine's own (5).
     pub default_preset: Option<i32>,
     /// Saved Proteus settings. The Add sheet picks the one named like the show being added.
     pub proteus_presets: Vec<ProteusPreset>,
+    /// New videos in this folder are queued by themselves ([`crate::watch`]); `None` = off.
+    pub watch_folder: Option<PathBuf>,
+    /// The profile they get.
+    pub watch_profile: ProfileId,
+    /// Also start the queue for them.
+    pub watch_start: bool,
 }
 
 /// Proteus settings the user saved under a name (often a show's).
@@ -238,8 +247,12 @@ impl Default for AppSettings {
             makemkv_approved: false,
             rip_dir: None,
             parallel_chunks: 1,
+            proteus_at_once: 1,
             default_preset: None,
             proteus_presets: Vec::new(),
+            watch_folder: None,
+            watch_profile: ProfileId::AnimeTopaz,
+            watch_start: false,
         }
     }
 }
@@ -333,6 +346,9 @@ pub struct Job {
     /// The show and season from the name (`Show S01E02`): the queue keeps a season together.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub series: Option<crate::episodes::Episode>,
+    /// How long it will take and how big the file gets, while it waits.
+    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub estimate: Option<Estimate>,
 }
 
 /// The job that already has `jobs[i]`'s output file: one that will write it or is writing it,
@@ -478,7 +494,14 @@ struct Rip {
     skip: bool,
 }
 
+/// What is known about this computer's speed, for the estimates.
+struct Speeds {
+    history: Vec<Past>,
+    test: Option<crate::trials::SpeedReport>,
+}
+
 struct Inner {
+    speeds: Mutex<Speeds>,
     data_dir: PathBuf,
     state: Mutex<State>,
     batches: Mutex<HashMap<String, Arc<Batch>>>,
@@ -711,6 +734,10 @@ impl Engine {
             .build()?;
         let gpu = pick_gpu(&list_gpus(&SystemRunner));
         let notify_for_progress = notify.clone();
+        let speeds = Speeds {
+            history: read_json(&data_dir.join("history.json")).unwrap_or_default(),
+            test: read_json(&data_dir.join("speed.json")),
+        };
         let engine = Self(Arc::new(Inner {
             data_dir,
             state: Mutex::new(State {
@@ -727,6 +754,7 @@ impl Engine {
             seq: AtomicU64::new(0),
             disc: Mutex::new(None),
             trial: Mutex::new(None),
+            speeds: Mutex::new(speeds),
             rip: Mutex::new(None),
             progress: {
                 let notify = notify_for_progress;
@@ -797,11 +825,49 @@ impl Engine {
 
     /// Saves the queue and tells the UI.
     fn changed(&self) {
+        self.estimate_jobs();
         let jobs = self.0.state.lock().expect("state").jobs.clone();
         let _ = write_json(&self.0.data_dir.join("queue.json"), &jobs);
         (self.0.notify)(EngineEvent::Queue {
             snapshot: self.snapshot(),
         });
+    }
+
+    /// Works out how long each waiting job will take and how big its file gets.
+    fn estimate_jobs(&self) {
+        let mut st = self.0.state.lock().expect("state");
+        let batches = self.0.batches.lock().expect("batches");
+        let speeds = self.0.speeds.lock().expect("speeds");
+        let State { jobs, settings, .. } = &mut *st;
+        for j in jobs.iter_mut() {
+            j.estimate = batches
+                .get(&j.group)
+                .filter(|_| j.state.runnable())
+                .and_then(|b| {
+                    let p = b.plans.iter().find(|p| p.file.path == j.file)?;
+                    let w = estimate::work(b, p, settings)?;
+                    let at_once = settings.proteus_at_once;
+                    estimate::estimate(&w, &speeds.history, speeds.test.as_ref(), at_once)
+                });
+        }
+    }
+
+    /// Learns from a finished job. `seconds`: how long it took, if nothing held it up.
+    fn remember_speed(
+        &self,
+        b: &Batch,
+        settings: &AppSettings,
+        seconds: Option<f64>,
+        bytes: Option<u64>,
+    ) {
+        // A test clip is mostly start-up
+        let whole = b.resolved.settings.frames == 0;
+        let work = b.plans.first().and_then(|p| estimate::work(b, p, settings));
+        if let Some(w) = work.filter(|_| whole) {
+            let mut speeds = self.0.speeds.lock().expect("speeds");
+            estimate::remember(&mut speeds.history, &w, seconds, bytes);
+            let _ = write_json(&self.0.data_dir.join("history.json"), &speeds.history);
+        }
     }
 
     fn update_job(&self, id: &str, f: impl FnOnce(&mut Job)) -> Option<Job> {
@@ -818,23 +884,32 @@ impl Engine {
     pub fn set_settings(&self, settings: AppSettings) -> Result<()> {
         write_json(&self.0.data_dir.join("settings.json"), &settings)?;
         self.0.state.lock().expect("state").settings = settings;
+        // The estimates depend on them
+        self.changed();
         Ok(())
     }
 
     /// Adds files and folders. A folder's videos are planned together; loose files are grouped
     /// by their folder. Files already waiting in the queue are not added twice.
     pub fn add(&self, paths: &[PathBuf], options: Map<String, Value>) -> Result<usize> {
+        if let Some(Value::String(c)) = options.get("Content")
+            && let Ok(p) = c.parse()
+        {
+            let mut st = self.0.state.lock().expect("state");
+            st.settings.last_profile = p;
+            let _ = write_json(&self.0.data_dir.join("settings.json"), &st.settings);
+        }
+        self.add_files(paths, options)
+    }
+
+    /// [`Self::add`] without remembering the profile as the one picked last.
+    fn add_files(&self, paths: &[PathBuf], options: Map<String, Value>) -> Result<usize> {
         let groups = add_groups(paths, &self.settings().output_dir)?;
 
         let mut added = 0;
         let mut to_plan = Vec::new();
         {
             let mut st = self.0.state.lock().expect("state");
-            if let Some(Value::String(c)) = options.get("Content")
-                && let Ok(p) = c.parse()
-            {
-                st.settings.last_profile = p;
-            }
             for (input, files) in groups {
                 let group = self.next_id("g");
                 let mut planned = Vec::new();
@@ -867,6 +942,7 @@ impl Engine {
                         planned_output: None,
                         vmaf: None,
                         series: crate::episodes::episode(&f.name),
+                        estimate: None,
                     });
                     planned.push(f);
                     added += 1;
@@ -875,7 +951,6 @@ impl Engine {
                     to_plan.push((group, input, planned));
                 }
             }
-            let _ = write_json(&self.0.data_dir.join("settings.json"), &st.settings);
             let added_keys = season_keys(
                 to_plan
                     .iter()
@@ -1546,13 +1621,16 @@ impl Engine {
                 None => None,
             };
             let status = |s: &str| self.set_status(s);
-            self.0.runtime.block_on(crate::trials::speed_test(
+            let report = self.0.runtime.block_on(crate::trials::speed_test(
                 set,
                 &crate::settings::Settings::default(),
                 source,
                 control,
                 &status,
-            ))
+            ))?;
+            let _ = write_json(&self.0.data_dir.join("speed.json"), &report);
+            self.0.speeds.lock().expect("speeds").test = Some(report.clone());
+            Ok(report)
         })
     }
 
@@ -1561,7 +1639,7 @@ impl Engine {
         self.0.data_dir.join("proteus-test")
     }
 
-    /// One frame of `file`, `at` (0-1) of the way in, planned with `options` as a job would be:
+    /// One frame or moment of `file`, `at` (0-1) of the way in, planned with `options` as a job would be:
     /// the source, then with each `tvai_up` filter.
     pub fn compare_proteus(
         &self,
@@ -1569,7 +1647,8 @@ impl Engine {
         options: &Map<String, Value>,
         filters: &[String],
         at: f64,
-    ) -> Result<Vec<PathBuf>> {
+        look: crate::trials::Look,
+    ) -> Result<crate::trials::Comparison> {
         self.trial(|set, missing, control| {
             if let Some(e) = missing {
                 return Err(e);
@@ -1582,7 +1661,7 @@ impl Engine {
             let runner = SystemRunner;
             let src = crate::probe::probe_source(&runner, &set.ffprobe, &file.path)?;
             let (start, frames) =
-                crate::trials::trial_clip((src.duration * src.frame_rate) as u64, at);
+                crate::trials::trial_clip((src.duration * src.frame_rate) as u64, at, look);
             let mut options = options.clone();
             options.insert("Start".into(), start.into());
             options.insert("Frames".into(), frames.into());
@@ -1610,7 +1689,7 @@ impl Engine {
             crate::trials::clear(&dir);
             let status = |s: &str| self.set_status(s);
             self.0.runtime.block_on(crate::trials::compare_filters(
-                set, &vpy, &batch, plan, filters, &dir, control, &status,
+                set, &vpy, &batch, plan, filters, look, &dir, control, &status,
             ))
         })
     }
@@ -1776,6 +1855,78 @@ impl Engine {
         });
     }
 
+    /// Queues videos that arrive in the watch folder ([`crate::watch`]).
+    pub fn start_folder_watch(&self) {
+        let engine = self.clone();
+        std::thread::spawn(move || {
+            let saved = engine.0.data_dir.join("watched.json");
+            let mut watcher = crate::watch::Watcher::new(read_json(&saved));
+            loop {
+                engine.look_in_watch_folder(&mut watcher, &saved, std::time::Instant::now());
+                std::thread::sleep(crate::watch::EVERY);
+            }
+        });
+    }
+
+    fn look_in_watch_folder(
+        &self,
+        watcher: &mut crate::watch::Watcher,
+        saved: &Path,
+        now: std::time::Instant,
+    ) {
+        let settings = self.settings();
+        let folder = settings.watch_folder.clone();
+        let Some(folder) = folder.filter(|f| !f.as_os_str().is_empty()) else {
+            // Switched on again later, it starts with what is there then
+            if watcher.seen.take().is_some() {
+                let _ = std::fs::remove_file(saved);
+            }
+            return;
+        };
+        let ours: Vec<PathBuf> = {
+            let st = self.0.state.lock().expect("state");
+            let files = |j: &Job| [Some(j.file.clone()), j.output.clone()];
+            st.jobs.iter().flat_map(files).flatten().collect()
+        };
+        let mut skip = vec![settings.output_dir.clone(), settings.rips_dir()];
+        skip.extend(
+            settings
+                .temp_dir
+                .clone()
+                .filter(|d| !d.as_os_str().is_empty()),
+        );
+        let before = watcher.seen.clone();
+        let new = watcher.look(&folder, &skip, &ours, now);
+        // Saved first: after a crash a file is better left out than upscaled twice
+        if watcher.seen != before
+            && let Some(seen) = &watcher.seen
+        {
+            let _ = write_json(saved, seen);
+        }
+        if new.is_empty() {
+            return;
+        }
+        // Files that get the same options are added, and planned, together
+        let mut adds: Vec<(Map<String, Value>, Vec<PathBuf>)> = Vec::new();
+        for file in new {
+            let options = crate::watch::options(&settings, &file);
+            match adds.iter_mut().find(|(o, _)| *o == options) {
+                Some((_, files)) => files.push(file),
+                None => adds.push((options, vec![file])),
+            }
+        }
+        let mut added = 0;
+        for (options, files) in adds {
+            match self.add_files(&files, options) {
+                Ok(n) => added += n,
+                Err(e) => self.set_status(&format!("Watch folder: {e}")),
+            }
+        }
+        if added > 0 && settings.watch_start {
+            self.start();
+        }
+    }
+
     /// Rips the titles one at a time. Each title is a row in the queue
     /// from the start (Waiting to rip, Ripping with its progress), and once ripped the same row
     /// is planned and encoded, with the queue started. The disc is ejected when every title
@@ -1898,6 +2049,7 @@ impl Engine {
                     planned_output: Some(t.target.clone()),
                     vmaf: None,
                     series: None,
+                    estimate: None,
                 });
                 ids.push(id);
             }
@@ -2606,6 +2758,10 @@ impl Engine {
             });
             self.changed();
 
+            let base = output_base(&job_batch, &job_batch.plans[0]);
+            let halfway = chunks::resume_note(&settings.work_dir(&base), &base).is_some();
+            control.take_was_paused();
+            let started = std::time::Instant::now();
             let outcome = self
                 .run_one(
                     &id,
@@ -2624,6 +2780,12 @@ impl Engine {
                 }
                 _ => None,
             };
+            if let Ok((JobState::Done, output, _)) = &outcome {
+                let held_up = control.take_was_paused() || halfway;
+                let took = (!held_up).then(|| started.elapsed().as_secs_f64());
+                let bytes = output.as_deref().and_then(file_size);
+                self.remember_speed(&job_batch, &settings, took, bytes);
+            }
             self.update_job(&id, |j| {
                 j.stage = None;
                 if let Some(gone) = lost {
@@ -2678,8 +2840,24 @@ impl Engine {
             }
             last
         });
+        let temp_dir = b
+            .plans
+            .first()
+            .map(|p| settings.work_dir(&output_base(b, p)))
+            .unwrap_or_else(tools::default_work_dir);
+        let mut b = b.clone();
+        if b.resolved.settings.target_vmaf > 0.0 {
+            self.update_job(id, |j| j.stage = Some(Stage::Target));
+            let store = self.0.data_dir.join("crf.json");
+            let status = |s: &str| self.set_status(s);
+            crate::target::settle(
+                &mut b, &tools, &vpy, &temp_dir, &store, &control, &log, &status,
+            )
+            .await;
+            self.set_status("");
+        }
         let mut env = RunEnv {
-            batch: b,
+            batch: &b,
             tools,
             vpy,
             runner: &runner,
@@ -2688,13 +2866,10 @@ impl Engine {
             events: tx,
             control,
             keep_ivf: false,
-            temp_dir: b
-                .plans
-                .first()
-                .map(|p| settings.work_dir(&output_base(b, p)))
-                .unwrap_or_else(tools::default_work_dir),
+            temp_dir,
             restart,
             parallel_chunks: settings.parallel_chunks,
+            proteus_at_once: settings.proteus_at_once,
         };
         env.run_batch().await;
         drop(env);
@@ -2737,8 +2912,8 @@ impl Engine {
                 });
             }),
             Event::Quality { vmaf, .. } => self.update_job(id, |j| j.vmaf = Some(vmaf)),
-            Event::JobDone { output, .. } => {
-                *last = (Some(JobState::Done), Some(output), None);
+            Event::JobDone { output, note, .. } => {
+                *last = (Some(JobState::Done), Some(output), note);
                 return;
             }
             Event::JobSkipped { reason, .. } => {
@@ -2845,6 +3020,48 @@ mod tests {
             deband_available: false,
             plans,
         }
+    }
+
+    #[test]
+    fn a_video_arriving_in_the_watch_folder_is_queued() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (e, _) = engine(&tmp.path().join("data"));
+        let folder = tmp.path().join("in");
+        std::fs::create_dir_all(&folder).unwrap();
+        let saved = tmp.path().join("watched.json");
+        let mut watcher = crate::watch::Watcher::default();
+        let start = std::time::Instant::now();
+        let mut look = |e: &Engine, secs| {
+            e.look_in_watch_folder(&mut watcher, &saved, start + Duration::from_secs(secs));
+        };
+        let settings = AppSettings {
+            output_dir: tmp.path().join("out"),
+            tools_dir: tmp.path().join("no-tools"),
+            use_system_tools: true,
+            last_profile: ProfileId::Live,
+            watch_folder: Some(folder.clone()),
+            ..AppSettings::default()
+        };
+        e.set_settings(settings.clone()).unwrap();
+        look(&e, 0);
+        assert!(saved.is_file());
+        std::fs::write(folder.join("Sample Show S01E01.mkv"), b"x").unwrap();
+        look(&e, 10);
+        assert!(e.snapshot().jobs.is_empty());
+        look(&e, 40);
+        look(&e, 80);
+        let jobs = e.snapshot().jobs;
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].options["Content"], "anime-topaz");
+        assert_eq!(e.settings().last_profile, ProfileId::Live, "yours stays");
+        // Off: nothing is remembered
+        e.set_settings(AppSettings {
+            watch_folder: None,
+            ..settings
+        })
+        .unwrap();
+        look(&e, 90);
+        assert!(!saved.exists());
     }
 
     #[test]
@@ -2969,7 +3186,51 @@ mod tests {
             planned_output: None,
             vmaf: None,
             series: None,
+            estimate: None,
         }
+    }
+
+    #[test]
+    fn waiting_jobs_are_estimated_from_the_speed_test_then_from_finished_ones() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (e, _) = engine(tmp.path());
+        let mut b = planned(&["a", "b"]);
+        for p in &mut b.plans {
+            p.route = Route::Upscale;
+            p.upscale = true;
+            (p.out_w, p.out_h) = (3840, 2160);
+            p.src.duration = 1000.0;
+            p.src.frame_rate = 24.0;
+        }
+        e.0.batches
+            .lock()
+            .unwrap()
+            .insert("g".into(), Arc::new(b.clone()));
+        e.0.state.lock().unwrap().jobs = vec![job("a", JobState::Queued), job("b", JobState::Done)];
+        let now = || {
+            e.changed();
+            let jobs = e.snapshot().jobs;
+            (jobs[0].estimate, jobs[1].estimate)
+        };
+        assert_eq!(now(), (None, None));
+        e.0.speeds.lock().unwrap().test = Some(crate::trials::SpeedReport {
+            both: vec![crate::trials::PresetSpeed {
+                preset: 5,
+                fps: 4.0,
+            }],
+            ..Default::default()
+        });
+        let (waiting, done) = now();
+        assert_eq!(waiting.unwrap().seconds, Some(6000));
+        assert_eq!(done, None);
+        b.plans.remove(0);
+        e.remember_speed(&b, &e.settings(), Some(3000.0), Some(1 << 30));
+        let learned = now().0.unwrap();
+        assert_eq!(learned.seconds, Some(3000));
+        assert_eq!(learned.bytes, Some(1 << 30));
+        // Kept for the next start
+        let again = engine(tmp.path()).0;
+        assert_eq!(again.0.speeds.lock().unwrap().history.len(), 1);
     }
 
     #[test]

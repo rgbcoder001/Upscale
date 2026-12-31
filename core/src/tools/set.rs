@@ -10,6 +10,7 @@ use super::svt::{self, Encoder};
 use super::topaz::{self, Topaz};
 use super::vapoursynth::{
     self as vs, DEBAND_PACKAGES, DEBAND_PLUGINS, REQUIRED_PLUGINS, VS_PACKAGES, VS_VERSION_PIN,
+    VsEnv,
 };
 use super::{
     ProbeTools, env_dir, exe, find_exe, find_python, mac_venv_dir, mlrt, private, version_text,
@@ -75,6 +76,58 @@ pub fn find_handbrake() -> Option<PathBuf> {
     find_exe("HandBrakeCLI", &links("HandBrakeCLI"))
 }
 
+/// HandBrakeCLI for a 4K file, installed when it's missing.
+pub fn handbrake(inst: &Installer) -> Result<PathBuf> {
+    if inst.system || cfg!(target_os = "macos") {
+        return inst.system_tool(HANDBRAKE, "HandBrakeCLI", &links("HandBrakeCLI"));
+    }
+    let _lock = private::INSTALL_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    private_handbrake(inst)
+}
+
+/// HandBrake's own build, which keeps Dolby Vision (some distributions' packages don't). On
+/// Linux it uses the system's libraries and needs recent ones: where it can't start, the
+/// distribution's HandBrakeCLI does the work.
+fn private_handbrake(inst: &Installer) -> Result<PathBuf> {
+    let own = private::init_handbrake(inst);
+    if !cfg!(target_os = "linux") {
+        return own;
+    }
+    let why = match own.and_then(|exe| starts(inst.runner, &exe).map(|()| exe)) {
+        Ok(exe) => return Ok(exe),
+        Err(e) => e,
+    };
+    let Some(other) = find_handbrake() else {
+        return Err(Error::Tool(format!(
+            "HandBrake's own build can't be used on this system ({why}). Install {} with your \
+             distribution's package manager.",
+            HANDBRAKE.id()
+        )));
+    };
+    inst.log.warn(&format!(
+        "HandBrake's own build can't be used on this system ({why}): using {}, which may leave \
+         out Dolby Vision.",
+        other.display()
+    ));
+    Ok(other)
+}
+
+/// Whether a program runs here at all; if not, why (a library it misses, usually).
+fn starts(runner: &dyn Runner, exe: &Path) -> Result<()> {
+    let out = runner.output(exe, &[OsString::from("--version")])?;
+    if out.success() {
+        return Ok(());
+    }
+    let why = out.stderr.lines().rfind(|l| !l.trim().is_empty());
+    let why = why.unwrap_or("it doesn't start");
+    // The loader puts the program's path in front
+    let why = why.strip_prefix(&format!("{}: ", exe.display()));
+    let why = why.unwrap_or_else(|| out.stderr.trim());
+    Err(Error::Tool(why.trim().to_string()))
+}
+
 /// SvtAv1EncApp: in `<tools>\svt-av1` (dropped there by hand; no release ships Windows builds),
 /// or also on PATH in system mode.
 pub fn find_svt_app(tools_dir: &Path, system: bool) -> Option<PathBuf> {
@@ -110,7 +163,7 @@ pub fn ensure_probe(inst: &Installer) -> Result<ProbeTools> {
         .unwrap_or_else(|e| e.into_inner());
     let (ffmpeg, ffprobe) = private_ffmpeg(inst)?;
     let mkvmerge = private::init_mkvtoolnix(inst)?;
-    let (python, vspipe) = private_vapoursynth(inst)?;
+    let (python, vspipe) = private_vapoursynth(inst, VsEnv::Main)?;
     Ok(ProbeTools {
         ffmpeg,
         ffprobe,
@@ -130,21 +183,22 @@ fn private_ffmpeg(inst: &Installer) -> Result<(PathBuf, PathBuf)> {
     Ok((ffmpeg, ffprobe))
 }
 
-/// Private Python with VapourSynth R79 and its plugins working.
-fn private_vapoursynth(inst: &Installer) -> Result<(PathBuf, PathBuf)> {
-    let python = private::init_python(inst)?;
-    let vspipe = private::vspipe_exe(&inst.tools_dir);
+/// Private Python with VapourSynth and its plugins working.
+fn private_vapoursynth(inst: &Installer, env: VsEnv) -> Result<(PathBuf, PathBuf)> {
+    let python = private::init_python(inst, env)?;
+    let vspipe = private::vspipe_exe(&inst.tools_dir, env);
     let runner = inst.runner;
     let vs_ver = vs::vapoursynth_version(runner, &python);
     let working = |v: Option<u32>| {
-        v == Some(VS_VERSION_PIN) && vs::test_vapoursynth(runner, Some(&vspipe), REQUIRED_PLUGINS)
+        v == Some(env.release()) && vs::test_vapoursynth(runner, Some(&vspipe), REQUIRED_PLUGINS)
     };
     if inst.update || !working(vs_ver) {
-        private::install_vapoursynth(inst, &python)?;
+        private::install_vapoursynth(inst, &python, env)?;
         let vs_ver = vs::vapoursynth_version(runner, &python);
         if !working(vs_ver) {
             return Err(Error::Tool(format!(
-                "VapourSynth R{VS_VERSION_PIN} or one of its plugins ({}) is not working in {} (found {}).",
+                "VapourSynth R{} or one of its plugins ({}) is not working in {} (found {}).",
+                env.release(),
                 REQUIRED_PLUGINS.join(", "),
                 python.display(),
                 vs_ver.map_or("none".to_string(), |v| format!("R{v}"))
@@ -163,7 +217,14 @@ fn ensure_private(inst: &Installer, needs: Needs) -> Result<ToolSet> {
         .unwrap_or_else(|e| e.into_inner());
     let (ffmpeg, ffprobe) = private_ffmpeg(inst)?;
     let mkvmerge = private::init_mkvtoolnix(inst)?;
-    let (python, vspipe) = private_vapoursynth(inst)?;
+    let (python, vspipe) = private_vapoursynth(inst, VsEnv::Main)?;
+    // vs-mlrt's plugins need an older VapourSynth. `python` stays the main one: it only runs
+    // the analysis
+    let (vs_python, vspipe) = if needs.mlrt {
+        private_vapoursynth(inst, VsEnv::Mlrt)?
+    } else {
+        (python.clone(), vspipe)
+    };
 
     let has_deband = || {
         DEBAND_PLUGINS
@@ -172,7 +233,7 @@ fn ensure_private(inst: &Installer, needs: Needs) -> Result<ToolSet> {
     };
     let mut deband = has_deband();
     if !deband && needs.deband {
-        deband = private::install_deband(inst, &python) && has_deband();
+        deband = private::install_deband(inst, &vs_python) && has_deband();
         if !deband {
             log.warn("No f3kdb deband plugin could be installed; debanding is off for this run.");
         }
@@ -198,11 +259,15 @@ fn ensure_private(inst: &Installer, needs: Needs) -> Result<ToolSet> {
         .and_then(|r| svt::latest_release(&r));
     log.info(&svt::encoder_log_line(&encoder, latest));
 
-    // Linux: the distribution's HandBrakeCLI, asked for when a 4K file needs it
+    // Linux: installed when a 4K file needs it, and nothing else fails without it
     let handbrake = if cfg!(windows) {
-        Some(private::init_handbrake(inst)?)
+        Some(private_handbrake(inst)?)
+    } else if needs.handbrake {
+        private_handbrake(inst)
+            .inspect_err(|e| log.warn(&e.to_string()))
+            .ok()
     } else {
-        find_handbrake()
+        private::current_handbrake(&inst.tools_dir).filter(|exe| starts(runner, exe).is_ok())
     };
     log.info("  Tools ready.");
     Ok(ToolSet {
@@ -365,7 +430,7 @@ fn ensure_system(inst: &Installer, needs: Needs) -> Result<ToolSet> {
     log.info(&svt::encoder_log_line(&encoder, latest));
 
     let handbrake = if needs.handbrake {
-        Some(inst.system_tool(HANDBRAKE, "HandBrakeCLI", &links("HandBrakeCLI"))?)
+        Some(handbrake(inst)?)
     } else {
         find_handbrake()
     };
@@ -494,13 +559,18 @@ pub fn inspect(
     let deband = DEBAND_PLUGINS
         .iter()
         .any(|p| vs::test_vapoursynth(runner, vspipe.as_deref(), &[p]));
+    let want = if system {
+        VS_VERSION_PIN
+    } else {
+        VsEnv::Main.release()
+    };
     let note = match (vs_ver, plugins_ok) {
-        (Some(VS_VERSION_PIN), true) => format!(
+        (Some(v), true) if v == want => format!(
             "plugins OK{}",
             if deband { ", deband available" } else { "" }
         ),
-        (Some(v), _) if v != VS_VERSION_PIN => {
-            format!("R{v} installed; R{VS_VERSION_PIN} needed (Update tools switches)")
+        (Some(v), _) if v != want => {
+            format!("R{v} installed; R{want} needed (Update tools switches)")
         }
         _ => format!("a plugin is missing ({})", REQUIRED_PLUGINS.join(", ")),
     };
@@ -510,7 +580,7 @@ pub fn inspect(
         vs_ver.map(|v| format!("R{v}")),
         &note,
     );
-    r.ok = r.ok && vs_ver == Some(VS_VERSION_PIN) && plugins_ok;
+    r.ok = r.ok && vs_ver == Some(want) && plugins_ok;
     rows.push(r);
 
     let root = tools_dir.join("vs-mlrt");
@@ -555,8 +625,12 @@ pub fn inspect(
         )),
     }
 
-    let hb = if system || cfg!(target_os = "linux") {
+    let hb = if system {
         find_handbrake()
+    } else if cfg!(target_os = "linux") {
+        let own = located.handbrake.clone();
+        own.filter(|exe| starts(runner, exe).is_ok())
+            .or_else(find_handbrake)
     } else {
         located.handbrake.clone()
     };

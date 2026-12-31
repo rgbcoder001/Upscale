@@ -3,11 +3,13 @@
 //! and the user's own Python is never touched.
 //!
 //! ```text
-//! <tools>\python\          python-build-standalone 3.12 + VapourSynth R79 and plugins (pip)
+//! <tools>\python\          python-build-standalone 3.12 + VapourSynth and plugins (pip)
+//! <tools>\python-mlrt\     the same with VapourSynth R79, only for vs-mlrt
 //! <tools>\vs-mlrt\         vs-mlrt (cuda or vk)
 //! <tools>\ffmpeg\          BtbN FFmpeg (ffmpeg, ffprobe, libsvtav1)
 //! <tools>\mkvtoolnix\      MKVToolNix portable
 //! <tools>\handbrake\       HandBrakeCLI
+//! <tools>\dovi_tool\, <tools>\hdr10plus_tool\   for upscales with Dolby Vision or HDR10+
 //! <tools>\7zip\7zr.exe     for the vs-mlrt 7z archive
 //! ```
 
@@ -18,8 +20,8 @@ use std::sync::Mutex;
 use serde_json::Value;
 
 use super::install::Installer;
-use super::pins::{self, Pinned, Wheel};
-use super::vapoursynth::{DEBAND_PACKAGES, VS_VERSION_PIN};
+use super::pins::{self, Bundled, Pinned, Wheel};
+use super::vapoursynth::{DEBAND_PACKAGES, VsEnv};
 use super::{exe, find_file};
 use crate::{Error, Result};
 
@@ -42,8 +44,8 @@ fn existing(p: PathBuf) -> Option<PathBuf> {
     p.is_file().then_some(p)
 }
 
-pub fn python_exe(tools: &Path) -> PathBuf {
-    let root = tools.join("python");
+pub fn python_exe(tools: &Path, env: VsEnv) -> PathBuf {
+    let root = tools.join(env.folder());
     if cfg!(windows) {
         root.join(exe("python"))
     } else {
@@ -53,8 +55,8 @@ pub fn python_exe(tools: &Path) -> PathBuf {
 
 /// The real vspipe inside the VapourSynth package. pip's `Scriptsspipe.exe` is a launcher
 /// with the Python path baked in, so it stops working when the tools folder moves.
-pub fn vspipe_exe(tools: &Path) -> PathBuf {
-    let root = tools.join("python");
+pub fn vspipe_exe(tools: &Path, env: VsEnv) -> PathBuf {
+    let root = tools.join(env.folder());
     let lib = if cfg!(windows) {
         root.join("Lib")
     } else {
@@ -68,8 +70,8 @@ pub fn vspipe_exe(tools: &Path) -> PathBuf {
 pub fn locate(tools: &Path) -> Located {
     let ffmpeg = find_file(&tools.join("ffmpeg"), &exe("ffmpeg"));
     Located {
-        python: existing(python_exe(tools)),
-        vspipe: existing(vspipe_exe(tools)),
+        python: existing(python_exe(tools, VsEnv::Main)),
+        vspipe: existing(vspipe_exe(tools, VsEnv::Main)),
         ffprobe: ffmpeg
             .as_deref()
             .and_then(Path::parent)
@@ -121,6 +123,8 @@ fn ensure_pinned(
         let _ = std::fs::remove_dir_all(&staging);
         if pin.name.ends_with(".AppImage") {
             extract_appimage(inst, &file, &staging, exe_name)?;
+        } else if pin.name.ends_with(".flatpak") {
+            extract_bundled(inst, &file, &pins::HANDBRAKE_CLI, &staging, exe_name)?;
         } else {
             inst.extract_zip(&file, &staging)?;
         }
@@ -183,6 +187,50 @@ fn appimage_launcher(exe_name: &str) -> String {
     )
 }
 
+/// Takes one program out of a Flatpak bundle, as `to/<exe_name>`, without Flatpak.
+fn extract_bundled(
+    inst: &Installer,
+    bundle: &Path,
+    program: &Bundled,
+    to: &Path,
+    exe_name: &str,
+) -> Result<()> {
+    std::fs::create_dir_all(to)?;
+    let packed = to.join("block.xz");
+    copy_part(bundle, program.block, u64::MAX, &packed)?;
+    // What follows the block is left alone (--single-stream)
+    let args: Vec<OsString> = vec!["-d".into(), "--single-stream".into(), (&packed).into()];
+    let out = inst.runner.output(Path::new("xz"), &args)?;
+    if !out.success() {
+        return Err(Error::Tool(format!(
+            "Extracting {} failed: {}",
+            bundle.display(),
+            out.stderr.trim()
+        )));
+    }
+    // xz keeps it when something follows the block
+    let _ = std::fs::remove_file(&packed);
+    let (block, exe) = (to.join("block"), to.join(exe_name));
+    copy_part(&block, program.start, program.size, &exe)?;
+    std::fs::remove_file(&block)?;
+    if super::fetch::sha256_file(&exe)? != program.sha256 {
+        return Err(Error::Tool(format!(
+            "{exe_name} in {} isn't the expected file",
+            bundle.display()
+        )));
+    }
+    set_executable(&exe)
+}
+
+/// Copies up to `size` bytes of `from`, starting at `start`, into the new file `to`.
+fn copy_part(from: &Path, start: u64, size: u64, to: &Path) -> Result<()> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut from = std::fs::File::open(from)?;
+    from.seek(SeekFrom::Start(start))?;
+    std::io::copy(&mut from.take(size), &mut std::fs::File::create(to)?)?;
+    Ok(())
+}
+
 fn set_executable(path: &Path) -> Result<()> {
     #[cfg(unix)]
     {
@@ -209,8 +257,8 @@ pub fn init_7zr(inst: &Installer) -> Result<PathBuf> {
     Ok(exe)
 }
 
-/// Python 3.12 from python-build-standalone, in `<tools>\python`.
-pub fn init_python(inst: &Installer) -> Result<PathBuf> {
+/// Python 3.12 from python-build-standalone, in the folder of `env`.
+pub fn init_python(inst: &Installer, env: VsEnv) -> Result<PathBuf> {
     // The archive holds a top-level python\ folder
     let exe_name = if cfg!(windows) {
         exe("python")
@@ -220,13 +268,13 @@ pub fn init_python(inst: &Installer) -> Result<PathBuf> {
     let python = ensure_pinned(
         inst,
         &pins::PYTHON,
-        "python",
+        env.folder(),
         &exe_name,
         Some("python"),
         "Python",
     )?;
     // `find_file` searches below the folder; the interpreter is the one at its top
-    let top = python_exe(&inst.tools_dir);
+    let top = python_exe(&inst.tools_dir, env);
     Ok(if top.is_file() { top } else { python })
 }
 
@@ -350,15 +398,15 @@ fn configure_vapoursynth(inst: &Installer, python: &Path) {
     let _ = inst.runner.output(python, &args);
 }
 
-/// VapourSynth and its plugins at their pinned versions ([`pins::VS_WHEELS`]).
-pub fn install_vapoursynth(inst: &Installer, python: &Path) -> Result<()> {
-    debug_assert_eq!(pins::VS_WHEELS[0].version, VS_VERSION_PIN.to_string());
-    if wheels_current(&installed_wheels(inst, python), pins::VS_WHEELS) {
+/// VapourSynth and its plugins at their pinned versions ([`VsEnv::wheels`]).
+pub fn install_vapoursynth(inst: &Installer, python: &Path, env: VsEnv) -> Result<()> {
+    if wheels_current(&installed_wheels(inst, python), env.wheels()) {
         // They may still not be set up here, e.g. after the tools folder was moved
         configure_vapoursynth(inst, python);
         return Ok(());
     }
-    let wheels: Vec<(String, String, String)> = pins::VS_WHEELS
+    let wheels: Vec<(String, String, String)> = env
+        .wheels()
         .iter()
         .map(|w| (w.name.into(), w.version.into(), w.sha256.into()))
         .collect();
@@ -404,7 +452,24 @@ pub fn init_mkvtoolnix(inst: &Installer) -> Result<PathBuf> {
     )
 }
 
-/// HandBrakeCLI in `<tools>\handbrake` (Windows: there's no plain Linux build to download).
+/// dovi_tool and hdr10plus_tool, installed when a film with their kind of HDR is upscaled.
+pub fn init_dovi(inst: &Installer) -> Result<PathBuf> {
+    let name = "dovi_tool";
+    ensure_pinned(inst, &pins::DOVI, name, &exe(name), None, name)
+}
+
+pub fn init_hdr10plus(inst: &Installer) -> Result<PathBuf> {
+    let name = "hdr10plus_tool";
+    ensure_pinned(inst, &pins::HDR10PLUS, name, &exe(name), None, name)
+}
+
+/// HandBrakeCLI in `<tools>\handbrake`, if this release's build is installed there.
+pub fn current_handbrake(tools: &Path) -> Option<PathBuf> {
+    let root = tools.join("handbrake");
+    find_file(&root, &exe("HandBrakeCLI")).filter(|_| stamp(&root) == pins::HANDBRAKE.stamp())
+}
+
+/// HandBrakeCLI in `<tools>\handbrake`: HandBrake's own build.
 pub fn init_handbrake(inst: &Installer) -> Result<PathBuf> {
     ensure_pinned(
         inst,
@@ -432,8 +497,12 @@ mod tests {
         let t = dir.path();
         // The executables' names on this OS (`ffmpeg.exe` on Windows, `ffmpeg` elsewhere)
         for f in [
-            python_exe(Path::new("")).to_string_lossy().into_owned(),
-            vspipe_exe(Path::new("")).to_string_lossy().into_owned(),
+            python_exe(Path::new(""), VsEnv::Main)
+                .to_string_lossy()
+                .into_owned(),
+            vspipe_exe(Path::new(""), VsEnv::Main)
+                .to_string_lossy()
+                .into_owned(),
             format!("ffmpeg/ffmpeg-n9.0/bin/{}", exe("ffmpeg")),
             format!("ffmpeg/ffmpeg-n9.0/bin/{}", exe("ffprobe")),
             format!("mkvtoolnix/mkvtoolnix/{}", exe("mkvmerge")),
@@ -461,6 +530,45 @@ mod tests {
                 && l.handbrake.is_some()
                 && l.seven_zip.is_some()
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_program_is_cut_out_of_a_bundle() {
+        use crate::process::{Runner, SystemRunner};
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        std::fs::write(at("part"), b"head:hello:tail").unwrap();
+        let xz = |f: PathBuf| SystemRunner.output(Path::new("xz"), &[f.into()]);
+        assert!(xz(at("part")).unwrap().success());
+        let mut bundle = b"flatpak header".to_vec();
+        let block = bundle.len() as u64;
+        bundle.extend(std::fs::read(at("part.xz")).unwrap());
+        bundle.extend(b"the next block");
+        std::fs::write(at("app.flatpak"), bundle).unwrap();
+
+        let log = crate::log::MemoryLog::default();
+        let inst = Installer {
+            runner: &SystemRunner,
+            log: &log,
+            tools_dir: dir.path().into(),
+            system: false,
+            update: false,
+            progress: None,
+        };
+        let mut program = Bundled {
+            block,
+            start: 5,
+            size: 5,
+            sha256: "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+        };
+        let take = |p: &Bundled| extract_bundled(&inst, &at("app.flatpak"), p, &at("out"), "tool");
+        take(&program).unwrap();
+        assert_eq!(std::fs::read(at("out/tool")).unwrap(), b"hello");
+        let left: Vec<_> = std::fs::read_dir(at("out")).unwrap().collect();
+        assert_eq!(left.len(), 1, "only the program is kept");
+        program.start = 6;
+        assert!(take(&program).is_err(), "the wrong bytes are refused");
     }
 
     #[test]
@@ -513,9 +621,9 @@ mod tests {
         .iter()
         .map(|l| l.to_ascii_lowercase().replace('_', "-"))
         .collect();
-        assert!(wheels_current(&installed, pins::VS_WHEELS));
+        assert!(wheels_current(&installed, pins::VS_WHEELS_MLRT));
         assert!(
-            !wheels_current(&installed[1..], pins::VS_WHEELS),
+            !wheels_current(&installed[1..], pins::VS_WHEELS_MLRT),
             "VapourSynth itself is missing"
         );
         let older: Vec<String> = installed
@@ -523,7 +631,7 @@ mod tests {
             .map(|l| l.replace("akarin==1.5.0", "akarin==1.4.0"))
             .collect();
         assert!(
-            !wheels_current(&older, pins::VS_WHEELS),
+            !wheels_current(&older, pins::VS_WHEELS_MLRT),
             "a plugin at another version"
         );
     }

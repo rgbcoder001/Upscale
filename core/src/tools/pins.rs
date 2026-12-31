@@ -11,8 +11,7 @@
 //!
 //! Not pinned: MakeMKV (its trial and beta keys need a current version) and the optional
 //! deband plugin. Tools from PATH, winget or Homebrew ("Use system tools", and always on
-//! macOS) are whatever those install. HandBrake publishes no plain Linux build, so on Linux it
-//! comes from the distribution's own package.
+//! macOS) are whatever those install.
 
 use super::fetch::Download;
 
@@ -42,20 +41,20 @@ impl Pinned {
     }
 }
 
-/// Python 3.12 (python-build-standalone 20261026).
+/// Python 3.12 (python-build-standalone 20261215).
 const PYTHON_WINDOWS: Pinned = Pinned {
-    name: "cpython-3.12.16+20261026-x86_64-pc-windows-msvc-install_only.tar.gz",
-    url: "https://github.com/astral-sh/python-build-standalone/releases/download/20261026/cpython-3.12.16%2B20261026-x86_64-pc-windows-msvc-install_only.tar.gz",
-    sha256: "590dfcbe3a34c07301e6332e13e2188b98655cd072b08afa45a7998dc4c22bc5",
-    size: 47_113_364,
+    name: "cpython-3.12.16+20261215-x86_64-pc-windows-msvc-install_only.tar.gz",
+    url: "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16%2B20261215-x86_64-pc-windows-msvc-install_only.tar.gz",
+    sha256: "b5bd28026facbca690b9bd546d98e638a1fa9351298de0896f0d31073c4e7a81",
+    size: 47_572_318,
 };
 
-/// FFmpeg 9.0.2 with libsvtav1 (BtbN, the October 2026 month-end build).
+/// FFmpeg 9.1 with libsvtav1 4.3 (BtbN, the November 2026 month-end build).
 const FFMPEG_WINDOWS: Pinned = Pinned {
-    name: "ffmpeg-n9.0.2-39-g7adfbe40dc-win64-gpl-9.0.zip",
-    url: "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-10-31-12-59/ffmpeg-n9.0.2-39-g7adfbe40dc-win64-gpl-9.0.zip",
-    sha256: "693f3e224bc184b40524a62ca47526cfebaf2504414021b92fe75f677ad868b9",
-    size: 195_110_184,
+    name: "ffmpeg-n9.1-7-gb19b76de55-win64-gpl-9.1.zip",
+    url: "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n9.1-7-gb19b76de55-win64-gpl-9.1.zip",
+    sha256: "9eed0a1d7afe36f2ecb44c03104a545c62ef87cc017f7d862ea18bffe0204a14",
+    size: 204_967_991,
 };
 
 /// MKVToolNix 103.0 portable.
@@ -66,20 +65,87 @@ const MKVTOOLNIX_WINDOWS: Pinned = Pinned {
     size: 103_859_301,
 };
 
-/// HandBrakeCLI 1.11.2.
-pub const HANDBRAKE: Pinned = Pinned {
-    name: "HandBrakeCLI-1.11.2-win-x86_64.zip",
-    url: "https://github.com/HandBrake/HandBrake/releases/download/1.11.2/HandBrakeCLI-1.11.2-win-x86_64.zip",
-    sha256: "80bfe8d5f5d11cc3ef76b834add3ed4e82dee6523ffeb435c283f88b1a21f09d",
-    size: 25_721_458,
+/// HandBrakeCLI 1.12.0. For Linux HandBrake publishes only a Flatpak bundle, and
+/// [`HANDBRAKE_CLI`] says where the program is inside it.
+pub const HANDBRAKE: Pinned = if cfg!(target_os = "linux") {
+    HANDBRAKE_LINUX
+} else {
+    HANDBRAKE_WINDOWS
+};
+const HANDBRAKE_LINUX: Pinned = Pinned {
+    name: "HandBrake-1.12.0-x86_64.flatpak",
+    url: "https://github.com/HandBrake/HandBrake/releases/download/1.12.0/HandBrake-1.12.0-x86_64.flatpak",
+    sha256: "8d3e562526c93a5cecb099a6cde0afacc74ce36264cb4b0ac9365842adcd691b",
+    size: 33_169_880,
 };
 
-/// 7-Zip 26.05's standalone extractor (for the vs-mlrt archive).
+/// A file inside a Flatpak bundle. A bundle is a row of xz blocks, and a large file lies whole
+/// in one of them.
+pub struct Bundled {
+    /// Where its xz block starts in the bundle.
+    pub block: u64,
+    /// Where the file starts in the unpacked block.
+    pub start: u64,
+    pub size: u64,
+    pub sha256: &'static str,
+}
+
+/// To find these for a new version: `flatpak build-import-bundle` and `ostree checkout` unpack
+/// a bundle; then look for the program's bytes in each unpacked xz block (they start with
+/// `FD 37 7A 58 5A 00`).
+pub const HANDBRAKE_CLI: Bundled = Bundled {
+    block: 16_676_273,
+    start: 13,
+    size: 64_785_304,
+    sha256: "936fac8a933a9999522a32b7e291414aaaa39357a9f1b848d4a1705f67b1ca70",
+};
+
+const HANDBRAKE_WINDOWS: Pinned = Pinned {
+    name: "HandBrakeCLI-1.12.0-win-x86_64.zip",
+    url: "https://github.com/HandBrake/HandBrake/releases/download/1.12.0/HandBrakeCLI-1.12.0-win-x86_64.zip",
+    sha256: "1b2e6b7dbd78e434d681a5171f779358ea0b4b73392fc182804c146bd37af4b7",
+    size: 27_263_814,
+};
+
+const DOVI_WINDOWS: Pinned = Pinned {
+    name: "dovi_tool-2.3.5-x86_64-pc-windows-msvc.zip",
+    url: "https://github.com/quietvoid/dovi_tool/releases/download/2.3.5/dovi_tool-2.3.5-x86_64-pc-windows-msvc.zip",
+    sha256: "244b71cb4cbb589e35afb153828549b5e8b4092f1164a44eda703e1d8db54c87",
+    size: 1_363_981,
+};
+const DOVI_LINUX: Pinned = Pinned {
+    name: "dovi_tool-2.3.5-x86_64-unknown-linux-musl.tar.gz",
+    url: "https://github.com/quietvoid/dovi_tool/releases/download/2.3.5/dovi_tool-2.3.5-x86_64-unknown-linux-musl.tar.gz",
+    sha256: "4b4aec111b84c2784a39468d5c23261a54c3acd33dd6a46bcc1572bc46318f87",
+    size: 1_827_920,
+};
+/// dovi_tool 2.3.5, for upscales with Dolby Vision.
+pub const DOVI: Pinned = if LINUX { DOVI_LINUX } else { DOVI_WINDOWS };
+const HDR10PLUS_WINDOWS: Pinned = Pinned {
+    name: "hdr10plus_tool-1.7.2-x86_64-pc-windows-msvc.zip",
+    url: "https://github.com/quietvoid/hdr10plus_tool/releases/download/1.7.2/hdr10plus_tool-1.7.2-x86_64-pc-windows-msvc.zip",
+    sha256: "82b2d560073941b14c6511a431f429e33e134e5caefb60d7e8f6f6e6da8e16ba",
+    size: 948_827,
+};
+const HDR10PLUS_LINUX: Pinned = Pinned {
+    name: "hdr10plus_tool-1.7.2-x86_64-unknown-linux-musl.tar.gz",
+    url: "https://github.com/quietvoid/hdr10plus_tool/releases/download/1.7.2/hdr10plus_tool-1.7.2-x86_64-unknown-linux-musl.tar.gz",
+    sha256: "06385f37a639d61ba21d4be3150c863846933bc3b58110e094d8fc8f1c2249f2",
+    size: 1_409_913,
+};
+/// hdr10plus_tool 1.7.2, for upscales with HDR10+.
+pub const HDR10PLUS: Pinned = if LINUX {
+    HDR10PLUS_LINUX
+} else {
+    HDR10PLUS_WINDOWS
+};
+
+/// 7-Zip 26.07's standalone extractor (for the vs-mlrt archive).
 pub const SEVEN_ZIP: Pinned = Pinned {
     name: "7zr.exe",
-    url: "https://github.com/ip7z/7zip/releases/download/26.05/7zr.exe",
-    sha256: "9bf582b894dfa665f852d7e9112b02290a1c303c2d95a21fcdc41ffcb03143b7",
-    size: 602_624,
+    url: "https://github.com/ip7z/7zip/releases/download/26.07/7zr.exe",
+    sha256: "62eaefc9b69b9e9946438f552ba465521988c10611ed5e703e6bbb15747f2beb",
+    size: 601_600,
 };
 
 /// The vs-mlrt release.
@@ -126,9 +192,44 @@ pub struct Wheel {
     pub sha256: &'static str,
 }
 
-/// VapourSynth R79 and the plugins `upscale.vpy` needs (`VS_PACKAGES`). R79 is the newest
-/// release vs-mlrt's plugins work with, and bestsource stays below 22.
+/// VapourSynth and the plugins `upscale.vpy` needs, for everything but vs-mlrt.
 const VS_WHEELS_WINDOWS: &[Wheel] = &[
+    Wheel {
+        name: "vapoursynth",
+        version: "83",
+        sha256: "3993521487a7eb370b876f275348ad568afaffbb6797d7e1625678f872bcbc84",
+    },
+    Wheel {
+        name: "vapoursynth-bestsource",
+        version: "23",
+        sha256: "b9fe5a88aa0e6501e45320049f9cf8d2d6978e77d8e75ee84ea6090e9ecca2fa",
+    },
+    Wheel {
+        name: "vapoursynth-vivtc",
+        version: "2.0",
+        sha256: "554355240ac9ceb15711b387010ec5d025877beca2d9a8e85a3f392e42a96919",
+    },
+    Wheel {
+        name: "vapoursynth-descale",
+        version: "12",
+        sha256: "a0b258a281f6f110a450396194d44bc00b77d2395392f9d1fbee832dfdb5c0de",
+    },
+    Wheel {
+        name: "vapoursynth-mvtools",
+        version: "29",
+        sha256: "d64d6525d88ce52572f93e04598083c7cff2a92bf6bc269168130fd7a5227746",
+    },
+    Wheel {
+        name: "vapoursynth-akarin",
+        version: "1.5.0",
+        sha256: "66ba011c36f2c0a630c6a6662a40ca62d992b266ea36a0c1bf3c988e1738d7ae",
+    },
+];
+
+/// The set vs-mlrt runs with (Windows), in a Python of its own. vs-mlrt's plugins use
+/// VapourSynth's API 3, which R80 removed, and its author doesn't plan to change that
+/// (github.com/AmusementClub/vs-mlrt/issues/171). BestSource 22 and later need R80.
+pub const VS_WHEELS_MLRT: &[Wheel] = &[
     Wheel {
         name: "vapoursynth",
         version: "79",
@@ -162,17 +263,17 @@ const VS_WHEELS_WINDOWS: &[Wheel] = &[
 ];
 
 const PYTHON_LINUX: Pinned = Pinned {
-    name: "cpython-3.12.16+20261026-x86_64-unknown-linux-gnu-install_only.tar.gz",
-    url: "https://github.com/astral-sh/python-build-standalone/releases/download/20261026/cpython-3.12.16%2B20261026-x86_64-unknown-linux-gnu-install_only.tar.gz",
-    sha256: "6a79e922e50006b601f29e688407659da1c2b86ebcd4e9c7254cf234be8b89de",
-    size: 67_921_566,
+    name: "cpython-3.12.16+20261215-x86_64-unknown-linux-gnu-install_only.tar.gz",
+    url: "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16%2B20261215-x86_64-unknown-linux-gnu-install_only.tar.gz",
+    sha256: "bcf13b51a5db1de95ae4e72498c0d46f14dd79a7fee55b58cb7f4166687b9093",
+    size: 59_846_364,
 };
 
 const FFMPEG_LINUX: Pinned = Pinned {
-    name: "ffmpeg-n9.0.2-39-g7adfbe40dc-linux64-gpl-9.0.tar.xz",
-    url: "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-10-31-12-59/ffmpeg-n9.0.2-39-g7adfbe40dc-linux64-gpl-9.0.tar.xz",
-    sha256: "73e29a56974ae5a651133a04584c7483b21afe941e17dc91d79814a758b608d3",
-    size: 153_175_100,
+    name: "ffmpeg-n9.1-7-gb19b76de55-linux64-gpl-9.1.tar.xz",
+    url: "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n9.1-7-gb19b76de55-linux64-gpl-9.1.tar.xz",
+    sha256: "1baa4ab43583a6c9882e7c7e61ed3bf16f8f09254c9a4265d616c30fe1fdf173",
+    size: 64_532_092,
 };
 
 /// An AppImage, unpacked on install. MKVToolNix publishes no hash for it: this is the file as
@@ -207,13 +308,13 @@ pub const VS_WHEELS: &[Wheel] = if LINUX {
 const VS_WHEELS_LINUX: &[Wheel] = &[
     Wheel {
         name: "vapoursynth",
-        version: "79",
-        sha256: "6f1e37f0ed8eb73e61c3c231fd7f7a0f7acfa893e98d026686e9c81e52c9ce06",
+        version: "83",
+        sha256: "e3ec2ab4dbd6cec0829623a777ea4342111ca91ee8bdaf51db3b954a8263479f",
     },
     Wheel {
         name: "vapoursynth-bestsource",
-        version: "21.0",
-        sha256: "14a932a0ae50e5f24bf73cabfb60ea61940def1d1c6ab0ba134ab9bfaeb077ee",
+        version: "23",
+        sha256: "d0ba517360a1ebc2135de18a31e3be52c04d29b139c0a7a3d2e4eb89d790b0ad",
     },
     Wheel {
         name: "vapoursynth-vivtc",
@@ -249,8 +350,13 @@ mod tests {
             FFMPEG_LINUX,
             MKVTOOLNIX_WINDOWS,
             MKVTOOLNIX_LINUX,
-            HANDBRAKE,
+            HANDBRAKE_WINDOWS,
+            HANDBRAKE_LINUX,
             SEVEN_ZIP,
+            DOVI_WINDOWS,
+            DOVI_LINUX,
+            HDR10PLUS_WINDOWS,
+            HDR10PLUS_LINUX,
         ];
         v.extend_from_slice(VS_MLRT_CUDA);
         v.extend_from_slice(VS_MLRT_GENERIC_GPU);
@@ -272,7 +378,11 @@ mod tests {
             let file = p.url.rsplit('/').next().unwrap().replace("%2B", "+");
             assert_eq!(file, p.name, "the URL downloads the named file");
         }
-        for w in VS_WHEELS_WINDOWS.iter().chain(VS_WHEELS_LINUX) {
+        for w in VS_WHEELS_WINDOWS
+            .iter()
+            .chain(VS_WHEELS_LINUX)
+            .chain(VS_WHEELS_MLRT)
+        {
             assert!(crate::tools::fetch::is_sha256(w.sha256), "{}", w.name);
         }
         assert!(
@@ -301,12 +411,18 @@ mod tests {
             .iter()
             .map(|p| p.split(['=', '<']).next().unwrap())
             .collect();
-        assert_eq!(VS_WHEELS.iter().map(|w| w.name).collect::<Vec<_>>(), names);
+        use crate::tools::vapoursynth::VsEnv;
+        for env in [VsEnv::Main, VsEnv::Mlrt] {
+            let wheels = env.wheels();
+            assert_eq!(wheels.iter().map(|w| w.name).collect::<Vec<_>>(), names);
+            assert_eq!(wheels[0].version, env.release().to_string());
+        }
+        // API 3 is gone from R80 on, and BestSource 22 needs R80
+        assert_eq!(
+            (VS_WHEELS_MLRT[0].version, VS_WHEELS_MLRT[1].version),
+            ("79", "21.0")
+        );
         let versions = |w: &[Wheel]| w.iter().map(|w| (w.name, w.version)).collect::<Vec<_>>();
         assert_eq!(versions(VS_WHEELS_WINDOWS), versions(VS_WHEELS_LINUX));
-        assert_eq!(
-            VS_WHEELS[0].version,
-            crate::tools::vapoursynth::VS_VERSION_PIN.to_string()
-        );
     }
 }

@@ -243,6 +243,9 @@ export function AddSheet({ paths, defaults, edit }: { paths: string[]; defaults:
                 <Field label="CRF" help={ADD_HELP.crf} hint={`Default ${defaultCrf(form.profile)}`}>
                   <input className={input} inputMode="numeric" value={form.crf} onChange={(e) => set("crf", e.target.value)} />
                 </Field>
+                <Field label="Quality target" help={ADD_HELP.target} hint="VMAF, e.g. 97. Blank uses the CRF">
+                  <input className={input} inputMode="decimal" value={form.target} onChange={(e) => set("target", e.target.value)} />
+                </Field>
                 <Field label="Preset" help={ADD_HELP.preset} hint={`Default ${ownPreset ?? 5}`}>
                   <input className={input} inputMode="numeric" value={form.preset} onChange={(e) => set("preset", e.target.value)} />
                 </Field>
