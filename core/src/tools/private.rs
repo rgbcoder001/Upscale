@@ -9,6 +9,7 @@
 //! <tools>\ffmpeg\          BtbN FFmpeg (ffmpeg, ffprobe, libsvtav1)
 //! <tools>\mkvtoolnix\      MKVToolNix portable
 //! <tools>\handbrake\       HandBrakeCLI
+//! <tools>\dovi_tool\, <tools>\hdr10plus_tool\   for upscales with Dolby Vision or HDR10+
 //! <tools>\7zip\7zr.exe     for the vs-mlrt 7z archive
 //! ```
 
@@ -403,6 +404,17 @@ pub fn init_mkvtoolnix(inst: &Installer) -> Result<PathBuf> {
         None,
         "MKVToolNix",
     )
+}
+
+/// dovi_tool and hdr10plus_tool, installed when a film with their kind of HDR is upscaled.
+pub fn init_dovi(inst: &Installer) -> Result<PathBuf> {
+    let name = "dovi_tool";
+    ensure_pinned(inst, &pins::DOVI, name, &exe(name), None, name)
+}
+
+pub fn init_hdr10plus(inst: &Installer) -> Result<PathBuf> {
+    let name = "hdr10plus_tool";
+    ensure_pinned(inst, &pins::HDR10PLUS, name, &exe(name), None, name)
 }
 
 /// HandBrakeCLI in `<tools>\handbrake` (Windows: there's no plain Linux build to download).

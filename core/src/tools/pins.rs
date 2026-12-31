@@ -50,7 +50,7 @@ const PYTHON_WINDOWS: Pinned = Pinned {
     size: 47_572_318,
 };
 
-/// FFmpeg 9.0.2 with libsvtav1 (BtbN, the October 2026 month-end build).
+/// FFmpeg 9.1 with libsvtav1 4.3 (BtbN, the November 2026 month-end build).
 const FFMPEG_WINDOWS: Pinned = Pinned {
     name: "ffmpeg-n9.1-7-gb19b76de55-win64-gpl-9.1.zip",
     url: "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n9.1-7-gb19b76de55-win64-gpl-9.1.zip",
@@ -72,6 +72,39 @@ pub const HANDBRAKE: Pinned = Pinned {
     url: "https://github.com/HandBrake/HandBrake/releases/download/1.12.0/HandBrakeCLI-1.12.0-win-x86_64.zip",
     sha256: "1b2e6b7dbd78e434d681a5171f779358ea0b4b73392fc182804c146bd37af4b7",
     size: 27_263_814,
+};
+
+const DOVI_WINDOWS: Pinned = Pinned {
+    name: "dovi_tool-2.3.5-x86_64-pc-windows-msvc.zip",
+    url: "https://github.com/quietvoid/dovi_tool/releases/download/2.3.5/dovi_tool-2.3.5-x86_64-pc-windows-msvc.zip",
+    sha256: "244b71cb4cbb589e35afb153828549b5e8b4092f1164a44eda703e1d8db54c87",
+    size: 1_363_981,
+};
+const DOVI_LINUX: Pinned = Pinned {
+    name: "dovi_tool-2.3.5-x86_64-unknown-linux-musl.tar.gz",
+    url: "https://github.com/quietvoid/dovi_tool/releases/download/2.3.5/dovi_tool-2.3.5-x86_64-unknown-linux-musl.tar.gz",
+    sha256: "4b4aec111b84c2784a39468d5c23261a54c3acd33dd6a46bcc1572bc46318f87",
+    size: 1_827_920,
+};
+/// dovi_tool 2.3.5, for upscales with Dolby Vision.
+pub const DOVI: Pinned = if LINUX { DOVI_LINUX } else { DOVI_WINDOWS };
+const HDR10PLUS_WINDOWS: Pinned = Pinned {
+    name: "hdr10plus_tool-1.7.2-x86_64-pc-windows-msvc.zip",
+    url: "https://github.com/quietvoid/hdr10plus_tool/releases/download/1.7.2/hdr10plus_tool-1.7.2-x86_64-pc-windows-msvc.zip",
+    sha256: "82b2d560073941b14c6511a431f429e33e134e5caefb60d7e8f6f6e6da8e16ba",
+    size: 948_827,
+};
+const HDR10PLUS_LINUX: Pinned = Pinned {
+    name: "hdr10plus_tool-1.7.2-x86_64-unknown-linux-musl.tar.gz",
+    url: "https://github.com/quietvoid/hdr10plus_tool/releases/download/1.7.2/hdr10plus_tool-1.7.2-x86_64-unknown-linux-musl.tar.gz",
+    sha256: "06385f37a639d61ba21d4be3150c863846933bc3b58110e094d8fc8f1c2249f2",
+    size: 1_409_913,
+};
+/// hdr10plus_tool 1.7.2, for upscales with HDR10+.
+pub const HDR10PLUS: Pinned = if LINUX {
+    HDR10PLUS_LINUX
+} else {
+    HDR10PLUS_WINDOWS
 };
 
 /// 7-Zip 26.05's standalone extractor (for the vs-mlrt archive).
@@ -286,6 +319,10 @@ mod tests {
             MKVTOOLNIX_LINUX,
             HANDBRAKE,
             SEVEN_ZIP,
+            DOVI_WINDOWS,
+            DOVI_LINUX,
+            HDR10PLUS_WINDOWS,
+            HDR10PLUS_LINUX,
         ];
         v.extend_from_slice(VS_MLRT_CUDA);
         v.extend_from_slice(VS_MLRT_GENERIC_GPU);

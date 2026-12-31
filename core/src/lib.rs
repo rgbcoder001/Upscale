@@ -17,6 +17,7 @@ pub mod error;
 pub mod event;
 pub mod files;
 pub mod gpu;
+pub mod hdr;
 pub mod lang;
 pub mod library;
 pub mod log;

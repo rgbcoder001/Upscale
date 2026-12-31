@@ -7,6 +7,7 @@ use std::path::Path;
 use crate::analyze::Crop;
 use crate::batch::Batch;
 use crate::color::VideoColor;
+use crate::hdr::StandIn;
 use crate::plan::FilePlan;
 use crate::settings::{Model, Settings};
 use crate::tools::topaz::topaz_chain;
@@ -269,7 +270,36 @@ pub fn svt_app_args(s: &Settings, vc: &VideoColor, out: &Path) -> Vec<OsString> 
     a
 }
 
-pub fn ffmpeg_svt_args(s: &Settings, vc: &VideoColor, out: &Path) -> Vec<OsString> {
+/// A film's HEVC, as it is, on stdout.
+pub fn hevc_args(file: &Path) -> Vec<OsString> {
+    let mut a = os(["-v", "error", "-i"]);
+    a.push(file.into());
+    a.extend(os(["-map", "0:v:0", "-c", "copy", "-bsf:v"]));
+    a.extend(os(["hevc_mp4toannexb", "-f", "hevc", "-"]));
+    a
+}
+
+/// A tiny black HEVC video of `frames` frames, shown in the order they are stored.
+pub fn stand_in_args(frames: u64, to: &Path) -> Vec<OsString> {
+    let mut a = os(["-v", "error", "-y", "-f", "lavfi", "-i"]);
+    let rate = crate::hdr::STAND_IN_FPS;
+    a.push(format!("color=black:s=64x64:r={rate}").into());
+    a.extend(os(["-frames:v", &frames.to_string()]));
+    a.extend(os(["-pix_fmt", "yuv420p10le", "-c:v", "libx265"]));
+    a.extend(os(["-preset", "ultrafast", "-x265-params"]));
+    a.extend(os(["log-level=error:keyint=24:bframes=0:repeat-headers=1"]));
+    a.extend(os(["-f", "hevc"]));
+    a.push(to.into());
+    a
+}
+
+/// `dolby`: the stand-in whose Dolby Vision the frames get.
+pub fn ffmpeg_svt_args(
+    s: &Settings,
+    vc: &VideoColor,
+    dolby: Option<StandIn>,
+    out: &Path,
+) -> Vec<OsString> {
     let mut a = os([
         "-hide_banner".to_string(),
         "-v".into(),
@@ -279,14 +309,36 @@ pub fn ffmpeg_svt_args(s: &Settings, vc: &VideoColor, out: &Path) -> Vec<OsStrin
         "yuv4mpegpipe".into(),
         "-i".into(),
         "-".into(),
-        // y4m carries no colour information. Without it ffmpeg takes the frames for BT.601 and
-        // converts them to the output's matrix, which they are already in
-        "-vf".into(),
-        format!(
-            "setparams=range=tv:color_primaries={}:color_trc={}:colorspace={}",
-            vc.prim_name, vc.trc_name, vc.mat_name
-        ),
-        "-c:v".into(),
+    ]);
+    // y4m carries no colour information. Without it ffmpeg takes the frames for BT.601 and
+    // converts them to the output's matrix, which they are already in
+    let color = format!(
+        "setparams=range=tv:color_primaries={}:color_trc={}:colorspace={}",
+        vc.prim_name, vc.trc_name, vc.mat_name
+    );
+    match dolby {
+        None => a.extend(os(["-vf", &color])),
+        Some(d) => {
+            // Half a frame early, so rounding can't land on the next one
+            let at = (d.from as f64 - 0.5).max(0.0) / crate::hdr::STAND_IN_FPS;
+            a.extend(os(["-ss", &format!("{at:.4}"), "-i"]));
+            a.push(d.file.into());
+            // A filter's output keeps what is attached to its first input's frames: at zero
+            // opacity that is the stand-in's Dolby Vision under the untouched upscaled picture.
+            // Frames are paired by number
+            let (w, h) = d.size;
+            let (num, den) = d.rate.split_once('/').unwrap_or((d.rate, "1"));
+            let graph = format!(
+                "[1:v]settb=1/1000,setpts=N,scale={w}:{h}:flags=neighbor,format=yuv420p10le,{color},setsar=1[a];\
+                 [0:v]settb=1/1000,setpts=N,{color},setsar=1[b];\
+                 [a][b]blend=all_mode=normal:all_opacity=0:shortest=1,settb={den}/{num},setpts=N"
+            );
+            a.extend(os(["-filter_complex", &graph, "-r", d.rate]));
+            a.extend(os(["-dolbyvision", "1"]));
+        }
+    }
+    a.extend(os([
+        "-c:v".to_string(),
         "libsvtav1".into(),
         "-crf".into(),
         s.crf.to_string(),
@@ -300,7 +352,7 @@ pub fn ffmpeg_svt_args(s: &Settings, vc: &VideoColor, out: &Path) -> Vec<OsStrin
         vc.trc_name.clone(),
         "-colorspace".into(),
         vc.mat_name.clone(),
-    ]);
+    ]));
     let params: Vec<&str> = [s.svt_params.as_str()]
         .into_iter()
         .chain(vc.svt_extra.iter().map(String::as_str))
@@ -1156,7 +1208,7 @@ mod tests {
         let vc = video_color(&p.src, false);
         let ivf = Path::new(r"C:\k3wz\upscaled\demo_show1.ivf");
         insta::assert_json_snapshot!("svt_app", strings(&svt_app_args(s, &vc, ivf)));
-        insta::assert_json_snapshot!("ffmpeg_svt", strings(&ffmpeg_svt_args(s, &vc, ivf)));
+        insta::assert_json_snapshot!("ffmpeg_svt", strings(&ffmpeg_svt_args(s, &vc, None, ivf)));
         insta::assert_json_snapshot!("topaz", strings(&topaz_args(&s.topaz_filter, 3840, 2160)));
         insta::assert_json_snapshot!(
             "handbrake_clip",

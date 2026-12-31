@@ -141,26 +141,34 @@ impl FilePlan {
     }
 }
 
-/// HDR that can be upscaled: HDR10 or HLG, whose metadata covers the whole film. Topaz only sees
-/// code values, so its output keeps the source's HDR curve and colours. The scene-by-scene
-/// metadata of Dolby Vision and HDR10+ can't come along, so those keep their own size.
+/// HDR that can be upscaled: a PQ or HLG picture. Topaz only sees code values, so its output
+/// keeps the source's HDR curve and colours. The scene-by-scene metadata of Dolby Vision and
+/// HDR10+ is carried around the upscaler ([`crate::hdr`]), which needs HEVC and tools there is
+/// no private download of on macOS. Dolby Vision profile 5 has its own colours, which an
+/// upscaler would get wrong, so it keeps its own size.
 pub fn upscalable_hdr(src: &SourceInfo) -> bool {
-    is_hdr(src) && src.dv_profile.is_none() && !src.hdr10_plus
+    let curve = is_curve(src);
+    match (src.dv_profile, src.hdr10_plus) {
+        (None, false) => curve,
+        (None | Some(7 | 8), _) => {
+            curve && src.codec.eq_ignore_ascii_case("hevc") && !cfg!(target_os = "macos")
+        }
+        _ => false,
+    }
+}
+
+fn is_curve(src: &SourceInfo) -> bool {
+    let transfer = src.transfer.as_deref().unwrap_or_default();
+    ["smpte2084", "arib-std-b67"]
+        .iter()
+        .any(|t| transfer.eq_ignore_ascii_case(t))
 }
 
 /// PQ (HDR10, HDR10+, Dolby Vision) or HLG. HDR below the target height is upscaled only by
 /// Topaz, and only when it's [`upscalable_hdr`]; the rest is encoded at its own size with
 /// HandBrake.
 pub fn is_hdr(src: &SourceInfo) -> bool {
-    src.dv_profile.is_some()
-        || src.hdr10_plus
-        || matches!(
-            src.transfer
-                .as_deref()
-                .map(str::to_ascii_lowercase)
-                .as_deref(),
-            Some("smpte2084" | "arib-std-b67")
-        )
+    src.dv_profile.is_some() || src.hdr10_plus || is_curve(src)
 }
 
 fn is_ntsc(fps: f64) -> bool {
@@ -525,7 +533,7 @@ mod tests {
             assert_eq!((p.out_w, p.out_h), (1920, 800));
             assert_eq!(p.crop_label(), "letterbox L0 R0 T140 B140 -> 1920x800");
         }
-        // HLG upscales too; Dolby Vision and HDR10+ describe every scene, which can't come along
+        // HLG upscales too, and Dolby Vision and HDR10+ from HEVC; not Dolby's own colours
         let mut hlg = src(1920, 1080, "hevc", 50.0);
         hlg.transfer = Some("arib-std-b67".into());
         let mut dv = src(1920, 1080, "hevc", 23.976);
@@ -535,10 +543,24 @@ mod tests {
         assert_eq!((p.route, p.color().label), (Route::Upscale, "HLG"));
         let mut plus = hdr.clone();
         plus.hdr10_plus = true;
-        for s in [plus, dv] {
+        let mut dv8 = plus.clone();
+        dv8.dv_profile = Some(8);
+        let mut other = plus.clone();
+        other.codec = "vp9".into();
+        let carried = if cfg!(target_os = "macos") {
+            Route::Handbrake
+        } else {
+            Route::Upscale
+        };
+        for (s, route) in [
+            (plus, carried),
+            (dv8, carried),
+            (other, Route::Handbrake),
+            (dv, Route::Handbrake),
+        ] {
             assert_eq!(
                 plan_file(&r, Model::Cugan, file(), s, &NoAnalysis).route,
-                Route::Handbrake
+                route
             );
         }
         let sdr = src(1920, 1080, "hevc", 23.976);

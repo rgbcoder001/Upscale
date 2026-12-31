@@ -156,8 +156,13 @@ pub fn info_frames(text: &str) -> Option<u64> {
 
 /// The frame rate from `vspipe --info` (`FPS: 24000/1001 (23.976 fps)`).
 pub fn info_fps(text: &str) -> Option<f64> {
+    crate::util::parse_rational(info_rate(text)?)
+}
+
+/// The same as it's written: `24000/1001`.
+pub fn info_rate(text: &str) -> Option<&str> {
     let line = text.lines().find_map(|l| l.trim().strip_prefix("FPS:"))?;
-    crate::util::parse_rational(line.split_whitespace().next()?)
+    line.split_whitespace().next()
 }
 
 #[cfg(test)]

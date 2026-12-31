@@ -190,7 +190,7 @@ impl Bench<'_> {
                     let enc = &self.tools.encoder;
                     let args = match enc.kind {
                         EncoderKind::SvtApp => cmd::svt_app_args(&s, &vc, sink),
-                        EncoderKind::Ffmpeg => cmd::ffmpeg_svt_args(&s, &vc, sink),
+                        EncoderKind::Ffmpeg => cmd::ffmpeg_svt_args(&s, &vc, None, sink),
                     };
                     let mut encoder = spawn(&group, &enc.path, &args, vec![], Stdio::piped())?;
                     drop(encoder.stdout.take());
