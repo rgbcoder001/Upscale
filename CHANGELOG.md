@@ -27,7 +27,8 @@ Every Upscale release, newest first. Each section is the release's notes from `.
 
 #### Fixes and tools
 
-- **Lost Dolby Vision or HDR10+ is noticed.** If a finished file lacks what its source had, the queue says so and the original is never deleted or replaced. HandBrake 1.12 from Arch and CachyOS leaves out Dolby Vision.
+- **Lost Dolby Vision or HDR10+ is noticed.** If a finished file lacks what its source had, the queue says so and the original is never deleted or replaced.
+- **HandBrake's own build on Linux.** Upscale now downloads it for 4K films, because Arch's HandBrake 1.12 package drops Dolby Vision. On systems too old to run it, the distribution's HandBrake is used, as before.
 - **Much less memory while analysing 1080p anime**: about 1.6 GB instead of 8 GB.
 - VapourSynth R83, BestSource 23, HandBrake 1.12, 7-Zip 26.07 and FFmpeg 9.1. Real-CUGAN on Windows keeps VapourSynth R79, the newest it works with.
 - `upscale-cli testset` measures Proteus settings on your own clips.

@@ -20,7 +20,7 @@ use std::sync::Mutex;
 use serde_json::Value;
 
 use super::install::Installer;
-use super::pins::{self, Pinned, Wheel};
+use super::pins::{self, Bundled, Pinned, Wheel};
 use super::vapoursynth::{DEBAND_PACKAGES, VsEnv};
 use super::{exe, find_file};
 use crate::{Error, Result};
@@ -123,6 +123,8 @@ fn ensure_pinned(
         let _ = std::fs::remove_dir_all(&staging);
         if pin.name.ends_with(".AppImage") {
             extract_appimage(inst, &file, &staging, exe_name)?;
+        } else if pin.name.ends_with(".flatpak") {
+            extract_bundled(inst, &file, &pins::HANDBRAKE_CLI, &staging, exe_name)?;
         } else {
             inst.extract_zip(&file, &staging)?;
         }
@@ -183,6 +185,50 @@ fn appimage_launcher(exe_name: &str) -> String {
         "#!/bin/sh\nroot=\"$(dirname \"$(readlink -f \"$0\")\")/squashfs-root/usr\"\n\
          LD_LIBRARY_PATH=\"$root/lib\" exec \"$root/bin/{exe_name}\" \"$@\"\n"
     )
+}
+
+/// Takes one program out of a Flatpak bundle, as `to/<exe_name>`, without Flatpak.
+fn extract_bundled(
+    inst: &Installer,
+    bundle: &Path,
+    program: &Bundled,
+    to: &Path,
+    exe_name: &str,
+) -> Result<()> {
+    std::fs::create_dir_all(to)?;
+    let packed = to.join("block.xz");
+    copy_part(bundle, program.block, u64::MAX, &packed)?;
+    // What follows the block is left alone (--single-stream)
+    let args: Vec<OsString> = vec!["-d".into(), "--single-stream".into(), (&packed).into()];
+    let out = inst.runner.output(Path::new("xz"), &args)?;
+    if !out.success() {
+        return Err(Error::Tool(format!(
+            "Extracting {} failed: {}",
+            bundle.display(),
+            out.stderr.trim()
+        )));
+    }
+    // xz keeps it when something follows the block
+    let _ = std::fs::remove_file(&packed);
+    let (block, exe) = (to.join("block"), to.join(exe_name));
+    copy_part(&block, program.start, program.size, &exe)?;
+    std::fs::remove_file(&block)?;
+    if super::fetch::sha256_file(&exe)? != program.sha256 {
+        return Err(Error::Tool(format!(
+            "{exe_name} in {} isn't the expected file",
+            bundle.display()
+        )));
+    }
+    set_executable(&exe)
+}
+
+/// Copies up to `size` bytes of `from`, starting at `start`, into the new file `to`.
+fn copy_part(from: &Path, start: u64, size: u64, to: &Path) -> Result<()> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut from = std::fs::File::open(from)?;
+    from.seek(SeekFrom::Start(start))?;
+    std::io::copy(&mut from.take(size), &mut std::fs::File::create(to)?)?;
+    Ok(())
 }
 
 fn set_executable(path: &Path) -> Result<()> {
@@ -417,7 +463,13 @@ pub fn init_hdr10plus(inst: &Installer) -> Result<PathBuf> {
     ensure_pinned(inst, &pins::HDR10PLUS, name, &exe(name), None, name)
 }
 
-/// HandBrakeCLI in `<tools>\handbrake` (Windows: there's no plain Linux build to download).
+/// HandBrakeCLI in `<tools>\handbrake`, if this release's build is installed there.
+pub fn current_handbrake(tools: &Path) -> Option<PathBuf> {
+    let root = tools.join("handbrake");
+    find_file(&root, &exe("HandBrakeCLI")).filter(|_| stamp(&root) == pins::HANDBRAKE.stamp())
+}
+
+/// HandBrakeCLI in `<tools>\handbrake`: HandBrake's own build.
 pub fn init_handbrake(inst: &Installer) -> Result<PathBuf> {
     ensure_pinned(
         inst,
@@ -478,6 +530,45 @@ mod tests {
                 && l.handbrake.is_some()
                 && l.seven_zip.is_some()
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_program_is_cut_out_of_a_bundle() {
+        use crate::process::{Runner, SystemRunner};
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        std::fs::write(at("part"), b"head:hello:tail").unwrap();
+        let xz = |f: PathBuf| SystemRunner.output(Path::new("xz"), &[f.into()]);
+        assert!(xz(at("part")).unwrap().success());
+        let mut bundle = b"flatpak header".to_vec();
+        let block = bundle.len() as u64;
+        bundle.extend(std::fs::read(at("part.xz")).unwrap());
+        bundle.extend(b"the next block");
+        std::fs::write(at("app.flatpak"), bundle).unwrap();
+
+        let log = crate::log::MemoryLog::default();
+        let inst = Installer {
+            runner: &SystemRunner,
+            log: &log,
+            tools_dir: dir.path().into(),
+            system: false,
+            update: false,
+            progress: None,
+        };
+        let mut program = Bundled {
+            block,
+            start: 5,
+            size: 5,
+            sha256: "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+        };
+        let take = |p: &Bundled| extract_bundled(&inst, &at("app.flatpak"), p, &at("out"), "tool");
+        take(&program).unwrap();
+        assert_eq!(std::fs::read(at("out/tool")).unwrap(), b"hello");
+        let left: Vec<_> = std::fs::read_dir(at("out")).unwrap().collect();
+        assert_eq!(left.len(), 1, "only the program is kept");
+        program.start = 6;
+        assert!(take(&program).is_err(), "the wrong bytes are refused");
     }
 
     #[test]

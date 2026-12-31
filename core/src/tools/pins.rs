@@ -11,8 +11,7 @@
 //!
 //! Not pinned: MakeMKV (its trial and beta keys need a current version) and the optional
 //! deband plugin. Tools from PATH, winget or Homebrew ("Use system tools", and always on
-//! macOS) are whatever those install. HandBrake publishes no plain Linux build, so on Linux it
-//! comes from the distribution's own package.
+//! macOS) are whatever those install.
 
 use super::fetch::Download;
 
@@ -66,8 +65,42 @@ const MKVTOOLNIX_WINDOWS: Pinned = Pinned {
     size: 103_859_301,
 };
 
-/// HandBrakeCLI 1.12.0.
-pub const HANDBRAKE: Pinned = Pinned {
+/// HandBrakeCLI 1.12.0. For Linux HandBrake publishes only a Flatpak bundle, and
+/// [`HANDBRAKE_CLI`] says where the program is inside it.
+pub const HANDBRAKE: Pinned = if cfg!(target_os = "linux") {
+    HANDBRAKE_LINUX
+} else {
+    HANDBRAKE_WINDOWS
+};
+const HANDBRAKE_LINUX: Pinned = Pinned {
+    name: "HandBrake-1.12.0-x86_64.flatpak",
+    url: "https://github.com/HandBrake/HandBrake/releases/download/1.12.0/HandBrake-1.12.0-x86_64.flatpak",
+    sha256: "8d3e562526c93a5cecb099a6cde0afacc74ce36264cb4b0ac9365842adcd691b",
+    size: 33_169_880,
+};
+
+/// A file inside a Flatpak bundle. A bundle is a row of xz blocks, and a large file lies whole
+/// in one of them.
+pub struct Bundled {
+    /// Where its xz block starts in the bundle.
+    pub block: u64,
+    /// Where the file starts in the unpacked block.
+    pub start: u64,
+    pub size: u64,
+    pub sha256: &'static str,
+}
+
+/// To find these for a new version: `flatpak build-import-bundle` and `ostree checkout` unpack
+/// a bundle; then look for the program's bytes in each unpacked xz block (they start with
+/// `FD 37 7A 58 5A 00`).
+pub const HANDBRAKE_CLI: Bundled = Bundled {
+    block: 16_676_273,
+    start: 13,
+    size: 64_785_304,
+    sha256: "936fac8a933a9999522a32b7e291414aaaa39357a9f1b848d4a1705f67b1ca70",
+};
+
+const HANDBRAKE_WINDOWS: Pinned = Pinned {
     name: "HandBrakeCLI-1.12.0-win-x86_64.zip",
     url: "https://github.com/HandBrake/HandBrake/releases/download/1.12.0/HandBrakeCLI-1.12.0-win-x86_64.zip",
     sha256: "1b2e6b7dbd78e434d681a5171f779358ea0b4b73392fc182804c146bd37af4b7",
@@ -317,7 +350,8 @@ mod tests {
             FFMPEG_LINUX,
             MKVTOOLNIX_WINDOWS,
             MKVTOOLNIX_LINUX,
-            HANDBRAKE,
+            HANDBRAKE_WINDOWS,
+            HANDBRAKE_LINUX,
             SEVEN_ZIP,
             DOVI_WINDOWS,
             DOVI_LINUX,

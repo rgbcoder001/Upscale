@@ -1995,13 +1995,7 @@ impl RunEnv<'_> {
                 _ => {}
             }
             if self.tools.handbrake.is_none() {
-                let links: Vec<PathBuf> = crate::tools::winget_links()
-                    .map(|d| d.join(crate::tools::exe("HandBrakeCLI")))
-                    .into_iter()
-                    .collect();
-                let hb = self
-                    .installer
-                    .system_tool(crate::tools::install::HANDBRAKE, "HandBrakeCLI", &links)
+                let hb = crate::tools::set::handbrake(self.installer)
                     .map_err(|e| JobError::Io(std::io::Error::other(e.to_string())))?;
                 let version = self
                     .runner

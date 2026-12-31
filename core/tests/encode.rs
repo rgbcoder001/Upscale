@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-use serde_json::json;
 use upscale_core::gpu::{list_gpus, pick_gpu};
 use upscale_core::process::SystemRunner;
 use upscale_core::tools::{default_tools_dir, set};
@@ -196,6 +195,8 @@ fn a_killed_handbrake_film_resumes_at_its_next_piece() {
 
 #[cfg(target_os = "linux")]
 mod topaz {
+    use serde_json::json;
+
     use super::*;
 
     fn upscale(name: &str, mode: &str) -> (Bench, Output) {
