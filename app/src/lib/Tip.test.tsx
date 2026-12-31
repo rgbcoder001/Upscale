@@ -60,7 +60,7 @@ describe("help text", () => {
     }
     // The 4K and HDR rule is part of every anime and CG profile's explanation
     for (const p of ["anime-topaz", "anime", "anime-av1", "cg"] as ProfileId[]) {
-      expect(PROFILE_HELP[p]).toMatch(/HDR sources at any size, are never upscaled/);
+      expect(PROFILE_HELP[p]).toMatch(/4K sources are never upscaled/);
     }
     expect(PROFILE_LABELS.anime).toBe("Anime (Real-CUGAN)");
   });

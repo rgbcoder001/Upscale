@@ -21,6 +21,7 @@ pub mod lang;
 pub mod library;
 pub mod log;
 pub mod pick;
+pub mod picture;
 pub mod pipeline;
 pub mod plan;
 pub mod platform;
@@ -36,6 +37,7 @@ pub mod tmdb;
 pub mod tools;
 pub mod tracks;
 pub mod transfer;
+pub mod trials;
 pub mod util;
 
 pub use error::{Error, Result};

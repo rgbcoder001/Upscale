@@ -12,6 +12,8 @@ import {
 import { SETTINGS_HELP } from "../lib/help";
 import { InfoMark, Tip } from "../lib/Tip";
 import { LOSSLESS_HINT, LOSSLESS_LABELS, ORIGINAL_LABELS } from "../queue/options";
+import { SpeedTest } from "./SpeedTest";
+import { TopazSetup } from "./TopazSetup";
 import { UpdatesSection } from "./Updates";
 
 const input =
@@ -58,6 +60,7 @@ export function SettingsView() {
   const [tools, setTools] = useState<ToolStatus[] | null>(null);
   const [busy, setBusy] = useState<string | null>("Checking tools ...");
   const [updateLog, setUpdateLog] = useState<string[]>([]);
+  const [linux, setLinux] = useState(false);
 
   const loadTools = () =>
     api.toolsStatus().then((t) => {
@@ -70,6 +73,7 @@ export function SettingsView() {
   };
   useEffect(() => {
     api.settings().then(setSettings);
+    api.appInfo().then((i) => setLinux(i?.os === "linux"));
     loadTools();
   }, []);
 
@@ -187,6 +191,8 @@ export function SettingsView() {
                 time.
               </p>
             </Tip>
+            <SpeedTest settings={settings} onChange={setSettings} />
+            {linux && <TopazSetup status={tools?.find((t) => t.name === "Topaz Video AI")} onDone={refresh} />}
             <RipSettings
               settings={settings}
               onChange={setSettings}

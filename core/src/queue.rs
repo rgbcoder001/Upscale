@@ -70,6 +70,18 @@ pub struct AppSettings {
     /// Chunks of an encode-only job (Anime AV1) encoded at the same time on this computer
     /// (1–3). Several SVT-AV1 encoders can use more of a many-core CPU than one.
     pub parallel_chunks: u32,
+    /// The AV1 preset the Add sheet starts with; `None` = the engine's own (5).
+    pub default_preset: Option<i32>,
+    /// Saved Proteus settings. The Add sheet picks the one named like the show being added.
+    pub proteus_presets: Vec<ProteusPreset>,
+}
+
+/// Proteus settings the user saved under a name (often a show's).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProteusPreset {
+    pub name: String,
+    /// As `TopazFilter`.
+    pub filter: String,
 }
 
 /// A Jellyfin library root and what it holds.
@@ -226,6 +238,8 @@ impl Default for AppSettings {
             makemkv_approved: false,
             rip_dir: None,
             parallel_chunks: 1,
+            default_preset: None,
+            proteus_presets: Vec::new(),
         }
     }
 }
@@ -478,6 +492,8 @@ struct Inner {
     disc: Mutex<Option<crate::disc::Disc>>,
     /// The rip in progress, if any.
     rip: Mutex<Option<Rip>>,
+    /// The speed test or settings comparison in progress, if any.
+    trial: Mutex<Option<Arc<Control>>>,
 }
 
 /// The queue and the worker that plans and runs it. Cheap to clone.
@@ -710,6 +726,7 @@ impl Engine {
             runtime,
             seq: AtomicU64::new(0),
             disc: Mutex::new(None),
+            trial: Mutex::new(None),
             rip: Mutex::new(None),
             progress: {
                 let notify = notify_for_progress;
@@ -1428,6 +1445,176 @@ impl Engine {
         .0
     }
 
+    /// Runs `work` as the one trial at a time, with the queue stopped.
+    fn alone<T>(&self, work: impl FnOnce(&Control) -> Result<T>) -> Result<T> {
+        let control = Control::new();
+        {
+            let st = self.0.state.lock().expect("state");
+            let mut trial = self.0.trial.lock().expect("trial");
+            if st.running {
+                return Err(Error::Tool(
+                    "The queue is running. Try again when it has finished or is stopped.".into(),
+                ));
+            }
+            if trial.is_some() {
+                return Err(Error::Tool("Another test is still running.".into()));
+            }
+            *trial = Some(control.clone());
+        }
+        let result = work(&control);
+        *self.0.trial.lock().expect("trial") = None;
+        self.set_status("");
+        result
+    }
+
+    /// [`Engine::alone`], with the tools for `work` (Topaz included when it's set up and
+    /// working) and Topaz's error, if any.
+    fn trial<T>(
+        &self,
+        work: impl FnOnce(&ToolSet, Option<Error>, &Control) -> Result<T>,
+    ) -> Result<T> {
+        self.alone(|control| {
+            self.set_status("Checking tools ...");
+            let settings = self.settings();
+            std::fs::create_dir_all(&settings.tools_dir)?;
+            let runner = SystemRunner;
+            let log = FileLog::create(&self.0.data_dir.join("app.log"))
+                .unwrap_or_else(|_| FileLog::stderr_only());
+            let inst = self.installer(&runner, &log, &settings, false);
+            let mut set = tools::set::ensure(
+                &inst,
+                Needs {
+                    gpu: &self.0.gpu,
+                    mlrt: false,
+                    deband: false,
+                    handbrake: false,
+                },
+            )?;
+            let (dir, filter) = self.queued_topaz();
+            let topaz = dir
+                .ok_or_else(|| Error::Tool("no Topaz folder".into()))
+                .and_then(|d| tools::topaz::init_topaz(&runner, &d, &log))
+                .and_then(|t| {
+                    tools::topaz::selftest(&runner, &t, &filter, &log)?;
+                    Ok(t)
+                });
+            let missing = match topaz {
+                Ok(t) => {
+                    set.topaz = Some(t);
+                    None
+                }
+                Err(e) => Some(e),
+            };
+            if control.is_cancelled() {
+                return Err(Error::Tool("Stopped.".into()));
+            }
+            work(&set, missing, control)
+        })
+    }
+
+    /// Linux: installs Topaz in Upscale's own folder and opens it to sign in, or only opens it.
+    pub fn setup_topaz(&self, sign_in_only: bool) -> Result<()> {
+        let script = tools::topaz::setup_script()
+            .ok_or_else(|| Error::Tool("setup-topaz.sh not found".into()))?;
+        self.alone(|control| {
+            let status = |s: &str| self.set_status(s);
+            self.0.runtime.block_on(tools::topaz::run_setup(
+                &script,
+                sign_in_only,
+                control,
+                &status,
+            ))
+        })
+    }
+
+    /// Stops the speed test or comparison that is running.
+    pub fn cancel_trial(&self) {
+        if let Some(c) = self.0.trial.lock().expect("trial").as_ref() {
+            c.cancel();
+        }
+    }
+
+    /// Times this computer ([`crate::trials::speed_test`]) with the middle of `source`, or with
+    /// a generated picture.
+    pub fn speed_test(&self, source: Option<&Path>) -> Result<crate::trials::SpeedReport> {
+        self.trial(|set, _, control| {
+            let source = match source {
+                Some(f) => {
+                    let src = crate::probe::probe_source(&SystemRunner, &set.ffprobe, f)?;
+                    Some((f, src.duration / 2.0))
+                }
+                None => None,
+            };
+            let status = |s: &str| self.set_status(s);
+            self.0.runtime.block_on(crate::trials::speed_test(
+                set,
+                &crate::settings::Settings::default(),
+                source,
+                control,
+                &status,
+            ))
+        })
+    }
+
+    /// Where the pictures of [`Engine::compare_proteus`] are.
+    pub fn trial_dir(&self) -> PathBuf {
+        self.0.data_dir.join("proteus-test")
+    }
+
+    /// One frame of `file`, `at` (0-1) of the way in, planned with `options` as a job would be:
+    /// the source, then with each `tvai_up` filter.
+    pub fn compare_proteus(
+        &self,
+        file: &Path,
+        options: &Map<String, Value>,
+        filters: &[String],
+        at: f64,
+    ) -> Result<Vec<PathBuf>> {
+        self.trial(|set, missing, control| {
+            if let Some(e) = missing {
+                return Err(e);
+            }
+            // A folder: its first episode
+            let file = crate::files::list_videos(file)?
+                .into_iter()
+                .next()
+                .ok_or_else(|| Error::Tool("No video found.".into()))?;
+            let runner = SystemRunner;
+            let src = crate::probe::probe_source(&runner, &set.ffprobe, &file.path)?;
+            let (start, frames) =
+                crate::trials::trial_clip((src.duration * src.frame_rate) as u64, at);
+            let mut options = options.clone();
+            options.insert("Start".into(), start.into());
+            options.insert("Frames".into(), frames.into());
+            options.remove("TracksOnly");
+            let vpy = find_scripts_dir()
+                .ok_or_else(|| Error::Tool("upscale.vpy not found".into()))?
+                .join("upscale.vpy");
+            self.set_status("Looking at the video ...");
+            let path = file.path.clone();
+            let batch = batch::prepare_files(
+                &path,
+                vec![file],
+                &options,
+                &self.settings().output_dir,
+                &runner,
+                &self.0.gpu,
+                &set.probe_tools(),
+                &FileLog::stderr_only(),
+            )?;
+            let plan = batch
+                .plans
+                .first()
+                .ok_or_else(|| Error::Tool("This file couldn't be read.".into()))?;
+            let dir = self.trial_dir();
+            crate::trials::clear(&dir);
+            let status = |s: &str| self.set_status(s);
+            self.0.runtime.block_on(crate::trials::compare_filters(
+                set, &vpy, &batch, plan, filters, &dir, control, &status,
+            ))
+        })
+    }
+
     /// Installs and updates every tool, then runs the self-tests. Returns the log.
     pub fn update_tools(&self) -> Result<Vec<String>> {
         let s = self.settings();
@@ -2087,6 +2274,10 @@ impl Engine {
             let mut st = self.0.state.lock().expect("state");
             if st.running {
                 return;
+            }
+            // Both would share the graphics card and time each other
+            if let Some(trial) = self.0.trial.lock().expect("trial").as_ref() {
+                trial.cancel();
             }
             st.running = true;
             let c = Control::new();

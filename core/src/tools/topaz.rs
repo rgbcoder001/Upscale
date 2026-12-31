@@ -42,8 +42,13 @@ impl Topaz {
         }
     }
 
+    /// The engine always logs, since its log is the only place that says it adds a watermark.
     pub fn env_os(&self) -> Vec<(OsString, OsString)> {
-        self.env.iter().map(|(k, v)| (k.into(), v.into())).collect()
+        self.env
+            .iter()
+            .map(|(k, v)| (k.into(), v.into()))
+            .chain([("TVAI_ALWAYS_LOG".into(), "1".into())])
+            .collect()
     }
 }
 
@@ -84,6 +89,99 @@ fn find_wine(drive_c: &Path) -> Option<PathBuf> {
         .chain([PathBuf::from("/opt/wine-topaz/bin/wine")])
         .find(|w| w.is_file())
         .or_else(|| find_exe("wine", &[]))
+}
+
+/// `setup-topaz.sh`: next to the `scripts` folder in an installed app, in `resources/linux` in a
+/// checkout.
+pub fn setup_script() -> Option<PathBuf> {
+    let dir = super::find_scripts_dir()?;
+    let above = dir.parent()?;
+    ["setup-topaz.sh", "linux/setup-topaz.sh"]
+        .into_iter()
+        .map(|p| above.join(p))
+        .find(|p| p.is_file())
+}
+
+/// The last percentage in a piece of curl's progress bar (`####   45.3%`).
+fn progress_percent(text: &str) -> Option<u32> {
+    let bar = text.rsplit(['\r', '\n']).find(|p| p.ends_with('%'))?;
+    let n = bar.trim_end_matches('%').rsplit([' ', '#']).next()?;
+    n.parse::<f64>().ok().map(|p| p as u32)
+}
+
+/// Runs `setup-topaz.sh`: the whole setup, or only Topaz's window to sign in. `status` hears its
+/// steps. Ends when the user has closed Topaz.
+pub async fn run_setup(
+    script: &Path,
+    sign_in_only: bool,
+    control: &crate::pipeline::Control,
+    status: &(dyn Fn(&str) + Sync),
+) -> Result<()> {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+    let mut args = vec![script.as_os_str().to_owned()];
+    if sign_in_only {
+        args.push("--sign-in".into());
+    }
+    let group = crate::platform::ProcessGroup::new()?;
+    let mut child = crate::platform::command(Path::new("bash"), &args)
+        .env("UPSCALE_TOPAZ_ROOT", app_data_dir().join("topaz"))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()?;
+    group.add(&child)?;
+    let step = std::sync::Mutex::new(String::new());
+    let mut lines = BufReader::new(child.stdout.take().expect("piped")).lines();
+    let said = async {
+        while let Ok(Some(line)) = lines.next_line().await {
+            status(&line);
+            *step.lock().expect("step") = line;
+        }
+    };
+    let mut err = child.stderr.take().expect("piped");
+    let mut why = String::new();
+    let errors = async {
+        let mut buf = [0u8; 1024];
+        while let Ok(n @ 1..) = err.read(&mut buf).await {
+            let text = String::from_utf8_lossy(&buf[..n]).into_owned();
+            if let Some(p) = progress_percent(&text) {
+                status(&format!("{} {p}%", step.lock().expect("step")));
+            }
+            why.push_str(&text);
+        }
+    };
+    // Wine's background processes can keep both open after the script has ended
+    let ended = tokio::select! {
+        s = async {
+            tokio::select! {
+                s = child.wait() => s,
+                () = async { tokio::join!(said, errors); std::future::pending().await } => unreachable!(),
+            }
+        } => s?,
+        () = control.wait_cancelled() => {
+            group.kill();
+            let _ = child.wait().await;
+            return Err(Error::Tool("Stopped.".into()));
+        }
+    };
+    if ended.success() {
+        return Ok(());
+    }
+    Err(Error::Tool(setup_error(&why)))
+}
+
+/// Why the setup script stopped: its own message, or curl's when a download failed.
+fn setup_error(stderr: &str) -> String {
+    let last = |prefix: &str| {
+        stderr
+            .rsplit(['\r', '\n'])
+            .find_map(|l| l.strip_prefix(prefix))
+    };
+    match (last("setup-topaz: "), last("curl: ")) {
+        (Some(why), _) => why.to_string(),
+        (None, Some(why)) => format!("The download failed: {why}"),
+        (None, None) => "The setup stopped without saying why.".to_string(),
+    }
 }
 
 /// Where Video AI puts the folder holding its ffmpeg (`TopazPath` overrides it).
@@ -160,7 +258,7 @@ pub fn init_topaz(runner: &dyn Runner, dir: &Path, log: &dyn Log) -> Result<Topa
             ffmpeg.file_name().unwrap_or_default().to_string_lossy(),
             dir.display(),
             if cfg!(target_os = "linux") {
-                "Set it up with setup-topaz.sh (see the README)"
+                "Set it up in Settings → Topaz Video AI"
             } else {
                 "Install it there, set Upscaler to vs to use the built-in upscaler"
             }
@@ -188,7 +286,7 @@ pub fn init_topaz(runner: &dyn Runner, dir: &Path, log: &dyn Log) -> Result<Topa
     }
     let wine = match c_drive {
         Some(c) => Some(find_wine(c).ok_or_else(|| {
-            Error::Tool("Wine was not found, and Topaz Video AI needs it on Linux. Run setup-topaz.sh (see the README).".into())
+            Error::Tool("Wine was not found, and Topaz Video AI needs it on Linux. Set it up in Settings → Topaz Video AI.".into())
         })?),
         None => None,
     };
@@ -370,31 +468,39 @@ pub fn check_selftest(
     Ok(())
 }
 
-const NOT_SIGNED_IN: &str = "Topaz Video AI isn't signed in, so it would put a watermark on every video. \
-     Run setup-topaz.sh --sign-in, sign in with your Topaz account, then try again.";
+pub const NOT_SIGNED_IN: &str = if cfg!(target_os = "linux") {
+    "Topaz Video AI isn't signed in, so it would put a watermark on every video. \
+     Open it from Settings → Topaz Video AI, sign in with your Topaz account, then try again."
+} else {
+    "Topaz Video AI isn't signed in, so it would put a watermark on every video. \
+     Open Topaz Video AI, sign in with your Topaz account, then try again."
+};
 
 /// Whether the engine's log (`TVAI_ALWAYS_LOG`) says it watermarks the output.
-fn adds_watermark(log: &str) -> bool {
+pub fn adds_watermark(log: &str) -> bool {
     log.lines()
         .any(|l| l.contains("Adding watermark") || l.contains("Applying watermark"))
+}
+
+/// Whether a line is only there because of `TVAI_ALWAYS_LOG`: the engine's own running
+/// commentary, a couple of hundred lines per start.
+pub fn is_chatter(line: &str) -> bool {
+    line.contains(" INFO: ")
 }
 
 /// Upscales a short test pattern with the configured model, so a missing sign-in, model or
 /// GPU problem stops the batch up front with Topaz's own error.
 pub fn selftest(runner: &dyn Runner, topaz: &Topaz, filter: &str, log: &dyn Log) -> Result<()> {
     // Without a valid sign-in Topaz still succeeds, but stamps its watermark on every frame.
-    // Under Wine that's stopped here, before a batch is wasted on it.
-    let mut env = topaz.env_os();
-    if topaz.wine.is_some() {
-        if !topaz.signed_in {
-            return Err(Error::Tool(NOT_SIGNED_IN.into()));
-        }
-        env.push(("TVAI_ALWAYS_LOG".into(), "1".into()));
+    // That's stopped here, before a batch is wasted on it. The sign-in file is only looked for
+    // under Wine: elsewhere the Topaz app may keep it in another place.
+    if topaz.wine.is_some() && !topaz.signed_in {
+        return Err(Error::Tool(NOT_SIGNED_IN.into()));
     }
     let (program, args) = topaz.command(selftest_args(filter));
-    let out = runner.output_env(program, &args, &env)?;
+    let out = runner.output_env(program, &args, &topaz.env_os())?;
     check_selftest(out.status, &out.stdout, &out.stderr, filter)?;
-    if topaz.wine.is_some() && adds_watermark(&out.stderr) {
+    if adds_watermark(&out.stderr) {
         return Err(Error::Tool(NOT_SIGNED_IN.into()));
     }
     log.info(&format!(
@@ -471,6 +577,27 @@ mod tests {
         let (program, args) = t.command(vec!["-version".into()]);
         assert_eq!(program, Path::new("/p/drive_c/ffmpeg.exe"));
         assert_eq!(args, ["-version"]);
+    }
+
+    #[test]
+    fn reads_curls_progress() {
+        assert_eq!(progress_percent("\r####        45.3%"), Some(45));
+        assert_eq!(progress_percent("## 1.0%\r######### 99.9%"), Some(99));
+        assert_eq!(progress_percent("setup-topaz: wineboot failed\n"), None);
+    }
+
+    #[test]
+    fn says_why_the_setup_stopped() {
+        let curl = "\r### 60.2%\ncurl: (6) Could not resolve host\n";
+        assert_eq!(
+            setup_error(curl),
+            "The download failed: (6) Could not resolve host"
+        );
+        assert_eq!(
+            setup_error("noise\nsetup-topaz: zstd is not installed\n"),
+            "zstd is not installed"
+        );
+        assert!(setup_error("").contains("without saying why"));
     }
 
     #[test]

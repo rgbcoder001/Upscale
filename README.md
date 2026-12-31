@@ -36,7 +36,7 @@ Anime (Topaz), CG and Anime AV1 only; the vs-mlrt profile is Windows-only.
 
 ### Topaz on Linux
 
-Topaz has no Linux version, so Upscale runs the command-line ffmpeg of the Windows build of Topaz Video AI 7.1.5 under Wine. Set it up once, with your own Topaz licence:
+Topaz has no Linux version, so Upscale runs the command-line ffmpeg of the Windows build of Topaz Video AI 7.1.5 under Wine. Set it up once in Settings → Topaz Video AI, with your own Topaz licence, or from a terminal:
 
 ```sh
 resources/linux/setup-topaz.sh             # download, install, then open Topaz to sign in
@@ -85,13 +85,15 @@ cargo run -p upscale-core --bin upscale-cli -- --help
 upscale-cli tools [--update] [--tools-dir DIR]        # status, self-tests; --update installs/upgrades
 upscale-cli plan  <file-or-folder> [--profile cg]     # same report as upscale.ps1 -Plan (profiles: anime-topaz (default), anime, anime-av1, cg, live)
 upscale-cli run   <file-or-folder> [--test-clip]      # JSON-line events on stdout, log on stderr
+upscale-cli speed [1080p-video]                       # times Proteus, AV1 and both, and suggests an AV1 preset
 ```
 
-All three take `--set Key=Value` for any script setting, and `plan`/`run` take `--out DIR`.
+`tools`, `plan` and `run` take `--set Key=Value` for any script setting, and `plan`/`run` take `--out DIR`.
 `run` also takes `--temp DIR` for chunks and temporary audio (default `<out>\.work`).
 While `run` works, type `pause`, `resume`, `stop` (after the current file), `continue` or
 `cancel` on its stdin; Ctrl-C cancels. Machine tests (GPU, Topaz) run with
-`cargo test -p upscale-core --test machine -- --ignored`.
+`cargo test -p upscale-core --test machine -- --ignored`, and whole encodes with
+`cargo test --release -p upscale-core --test encode -- --ignored` (CI runs those on Linux and Windows).
 
 ## Tools
 

@@ -30,6 +30,8 @@ fn err(e: impl std::fmt::Display) -> String {
 struct AppInfo {
     core_version: &'static str,
     gpu: Option<String>,
+    /// `linux`, `macos` or `windows`.
+    os: &'static str,
 }
 
 #[tauri::command(async)]
@@ -37,6 +39,7 @@ fn app_info(engine: State<Engine>) -> AppInfo {
     AppInfo {
         core_version: upscale_core::VERSION,
         gpu: engine.gpu().name.clone(),
+        os: std::env::consts::OS,
     }
 }
 
@@ -175,6 +178,55 @@ async fn tools_update(engine: State<'_, Engine>) -> CmdResult<Vec<String>> {
         .await
         .map_err(err)?
         .map_err(err)
+}
+
+/// Runs engine work that takes minutes off the async threads.
+async fn long<T: Send + 'static>(
+    engine: State<'_, Engine>,
+    work: impl FnOnce(Engine) -> upscale_core::Result<T> + Send + 'static,
+) -> CmdResult<T> {
+    let engine = engine.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || work(engine))
+        .await
+        .map_err(err)?
+        .map_err(err)
+}
+
+#[tauri::command]
+async fn speed_test(
+    engine: State<'_, Engine>,
+    source: Option<PathBuf>,
+) -> CmdResult<upscale_core::trials::SpeedReport> {
+    long(engine, move |e| e.speed_test(source.as_deref())).await
+}
+
+/// One frame with each filter, as pictures the window may load.
+#[tauri::command]
+async fn proteus_compare(
+    app: tauri::AppHandle,
+    engine: State<'_, Engine>,
+    path: PathBuf,
+    options: Map<String, Value>,
+    filters: Vec<String>,
+    at: f64,
+) -> CmdResult<Vec<PathBuf>> {
+    let _ = app
+        .asset_protocol_scope()
+        .allow_directory(engine.trial_dir(), false);
+    long(engine, move |e| {
+        e.compare_proteus(&path, &options, &filters, at)
+    })
+    .await
+}
+
+#[tauri::command(async)]
+fn trial_cancel(engine: State<Engine>) {
+    engine.cancel_trial();
+}
+
+#[tauri::command]
+async fn topaz_setup(engine: State<'_, Engine>, sign_in_only: bool) -> CmdResult<()> {
+    long(engine, move |e| e.setup_topaz(sign_in_only)).await
 }
 
 /// The titles Upscale would rip from `disc`, and the languages on them.
@@ -449,6 +501,10 @@ pub fn run() {
             settings_set,
             tools_status,
             tools_update,
+            speed_test,
+            proteus_compare,
+            trial_cancel,
+            topaz_setup,
             show_in_folder,
             open_path,
             disc_choose,

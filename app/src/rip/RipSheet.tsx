@@ -9,6 +9,7 @@ import {
   type LibraryFolder,
   type LibraryKind,
   type ProfileId,
+  type ProteusPreset,
   type ShowInfo,
   type TmdbMatch,
   type TmdbSeason,
@@ -16,6 +17,8 @@ import {
 import { PROFILE_HELP, PROFILE_NOTE, PROFILE_SUMMARY, RIP_HELP } from "../lib/help";
 import { ProfileLabel } from "../lib/ProfileLabel";
 import { InfoMark, Tip } from "../lib/Tip";
+import { usesTopaz } from "../queue/options";
+import { normal, presetNamed } from "../queue/proteus";
 import { useQueue } from "../queue/store";
 import { episodeNumbers, fileStem, gigabytes, minutes, queryFromDiscName, sharedName, shortPath } from "./names";
 
@@ -32,6 +35,9 @@ export interface RipDefaults {
   profile: ProfileId;
   /** Settings' choice for lossless audio. */
   dropLossless?: boolean;
+  /** Settings' AV1 preset for Topaz upscales; null = the engine's. */
+  preset?: number | null;
+  proteusPresets?: ProteusPreset[];
   /** MakeMKV may rip: registered or in its trial. */
   canRip: boolean;
 }
@@ -71,6 +77,10 @@ export function RipSheet({ disc, choice, defaults }: { disc: Disc; choice: DiscC
   const [ripOnly, setRipOnly] = useState(false);
   const [dropLossless, setDropLossless] = useState(defaults.dropLossless ?? false);
   const [profile, setProfile] = useState<ProfileId>(defaults.profile);
+
+  // The Proteus settings saved for this show, as in the Add sheet
+  const proteus = usesTopaz(profile) ? presetNamed(defaults.proteusPresets ?? [], name) : undefined;
+  const topazFilter = proteus && normal(proteus.filter);
 
   const yearNum = /^\d{4}$/.test(year) ? Number(year) : null;
   const season = seasonEdit !== null ? Number(seasonEdit) || 0 : (suggested?.season ?? 1);
@@ -183,7 +193,13 @@ export function RipSheet({ disc, choice, defaults }: { disc: Disc; choice: DiscC
           target: nameOf(p.index) ?? "",
           bytes: titleOf(p.index)?.bytes ?? 0,
         })),
-        options: { Content: profile, KeepLanguages: keep, ...(dropLossless ? { DropLossless: true } : {}) },
+        options: {
+          Content: profile,
+          KeepLanguages: keep,
+          ...(dropLossless ? { DropLossless: true } : {}),
+          ...(topazFilter ? { TopazFilter: topazFilter } : {}),
+          ...(usesTopaz(profile) && defaults.preset != null ? { Preset: defaults.preset } : {}),
+        },
         ripOnly,
       });
       close();
@@ -514,6 +530,11 @@ export function RipSheet({ disc, choice, defaults }: { disc: Disc; choice: DiscC
           <p className="mt-2 text-sm text-neutral-700 dark:text-neutral-200" aria-live="polite">
             {PROFILE_SUMMARY[profile]}
           </p>
+          {topazFilter && (
+            <p className="mt-1 text-sm">
+              Proteus preset: <span className="font-medium">{proteus?.name}</span>
+            </p>
+          )}
           <p className="mt-0.5 text-xs text-neutral-500">{PROFILE_NOTE}</p>
         </section>
 

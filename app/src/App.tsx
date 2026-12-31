@@ -91,6 +91,8 @@ export default function App() {
             profile: s?.lastProfile ?? "anime-topaz",
             original: s?.originalFile ?? "keep",
             dropLossless: s?.dropLossless ?? false,
+            preset: s?.defaultPreset,
+            proteusPresets: s?.proteusPresets,
           },
         });
       }
@@ -114,6 +116,8 @@ export default function App() {
             languages: s?.keepLanguages ?? ["eng", "jpn", "spa"],
             profile: s?.lastProfile ?? "anime-topaz",
             dropLossless: s?.dropLossless ?? false,
+            preset: s?.defaultPreset,
+            proteusPresets: s?.proteusPresets,
             canRip: status.state !== "expired",
           },
         });

@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { api, type OriginalFile, PROFILE_LABELS, type ProfileId } from "../lib/api";
+import { useEffect, useState } from "react";
+import { api, type OriginalFile, PROFILE_LABELS, type ProfileId, type ProteusPreset } from "../lib/api";
 import { ADD_HELP, PROFILE_HELP, PROFILE_NOTE, PROFILE_SUMMARY } from "../lib/help";
 import { ProfileLabel } from "../lib/ProfileLabel";
 import { InfoMark, Tip } from "../lib/Tip";
@@ -16,6 +16,8 @@ import {
   usesTopaz,
   upscales,
 } from "./options";
+import { normal, presetFor, showName } from "./proteus";
+import { ProteusPanel } from "./ProteusPanel";
 import { type EditTarget, useQueue } from "./store";
 
 const input =
@@ -67,6 +69,9 @@ export interface AddDefaults {
   original: OriginalFile;
   /** Settings' choice for lossless audio. */
   dropLossless?: boolean;
+  /** Settings' AV1 preset for Topaz upscales; null = the engine's. */
+  preset?: number | null;
+  proteusPresets?: ProteusPreset[];
 }
 
 /**
@@ -75,9 +80,25 @@ export interface AddDefaults {
  */
 export function AddSheet({ paths, defaults, edit }: { paths: string[]; defaults: AddDefaults; edit?: EditTarget }) {
   const close = () => (edit ? useQueue.getState().setPendingEdit(null) : useQueue.getState().setPendingAdd(null));
+  const [presets, setPresets] = useState(defaults.proteusPresets ?? []);
+  useEffect(() => {
+    // An edited job's sheet opens without the Settings; the presets follow
+    if (edit) api.settings().then((s) => setPresets(s?.proteusPresets ?? []));
+  }, [edit]);
+  // The files this is about: the ones being added, or the first of the jobs being edited
+  const editedFile = useQueue((s) => (edit ? s.snapshot.jobs.find((j) => j.id === edit.ids[0])?.file : undefined));
+  const files = edit ? (editedFile ? [editedFile] : []) : paths;
   const [form, setForm] = useState<AddForm>(() =>
-    edit ? formFromOptions(edit.options, defaults.profile) : defaultForm(defaults.profile, defaults.original, defaults.dropLossless ?? false),
+    edit
+      ? formFromOptions(edit.options, defaults.profile)
+      : {
+          ...defaultForm(defaults.profile, defaults.original, defaults.dropLossless ?? false),
+          topazFilter: normal(presetFor(presets, paths)?.filter ?? ""),
+        },
   );
+  const usedPreset = form.topazFilter ? presets.find((p) => normal(p.filter) === normal(form.topazFilter)) : undefined;
+  // This computer's own preset, for new upscales that don't name one
+  const ownPreset = usesTopaz(form.profile) ? defaults.preset : null;
   const [showOptions, setShowOptions] = useState(edit != null);
   const title = edit ? "Edit options" : "Add to queue";
   const [error, setError] = useState<string | null>(null);
@@ -87,7 +108,10 @@ export function AddSheet({ paths, defaults, edit }: { paths: string[]; defaults:
     try {
       const options = buildOptions(form);
       if (edit) await api.setOptions(edit.ids, options);
-      else await api.add(paths, options);
+      else {
+        if (ownPreset != null && !form.tracksOnly && options.Preset === undefined) options.Preset = ownPreset;
+        await api.add(paths, options);
+      }
       close();
     } catch (e) {
       setError(String(e instanceof Error ? e.message : e));
@@ -129,6 +153,12 @@ export function AddSheet({ paths, defaults, edit }: { paths: string[]; defaults:
         <p className="mt-1 text-xs text-neutral-500">
           An upscale-settings.json in the folder (or above it) still applies, e.g. {'{ "Content": "cg" }'}.
         </p>
+
+        {usesTopaz(form.profile) && !form.tracksOnly && usedPreset && (
+          <p className="mt-2 text-sm">
+            Proteus preset: <span className="font-medium">{usedPreset.name}</span>
+          </p>
+        )}
 
         <Tip text={ADD_HELP.tracksOnly} className="mt-3 block">
         <label className="flex items-start gap-2 text-sm">
@@ -213,7 +243,7 @@ export function AddSheet({ paths, defaults, edit }: { paths: string[]; defaults:
                 <Field label="CRF" help={ADD_HELP.crf} hint={`Default ${defaultCrf(form.profile)}`}>
                   <input className={input} inputMode="numeric" value={form.crf} onChange={(e) => set("crf", e.target.value)} />
                 </Field>
-                <Field label="Preset" help={ADD_HELP.preset} hint="Default 5">
+                <Field label="Preset" help={ADD_HELP.preset} hint={`Default ${ownPreset ?? 5}`}>
                   <input className={input} inputMode="numeric" value={form.preset} onChange={(e) => set("preset", e.target.value)} />
                 </Field>
                 {upscales(form.profile) && (
@@ -252,11 +282,15 @@ export function AddSheet({ paths, defaults, edit }: { paths: string[]; defaults:
                     </Field>
                   </>
                 ) : usesTopaz(form.profile) ? (
-                  <div className="col-span-2">
-                    <Field label="Topaz tvai_up settings" help={ADD_HELP.topaz} hint="Blank = Proteus with Upscale's settings">
-                      <input className={input} value={form.topazFilter} onChange={(e) => set("topazFilter", e.target.value)} />
-                    </Field>
-                  </div>
+                  <ProteusPanel
+                    filter={form.topazFilter}
+                    onChange={(f) => set("topazFilter", f)}
+                    presets={presets}
+                    onPresets={setPresets}
+                    show={files.length > 0 ? showName(files[0]) : ""}
+                    path={files[0]}
+                    options={() => buildOptions(form)}
+                  />
                 ) : null}
               </>
             )}
