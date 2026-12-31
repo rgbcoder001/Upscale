@@ -70,6 +70,8 @@ pub struct AppSettings {
     /// Chunks of an encode-only job (Anime AV1) encoded at the same time on this computer
     /// (1–3). Several SVT-AV1 encoders can use more of a many-core CPU than one.
     pub parallel_chunks: u32,
+    /// Chunks upscaled with Topaz at the same time on this computer (1–2).
+    pub proteus_at_once: u32,
     /// The AV1 preset the Add sheet starts with; `None` = the engine's own (5).
     pub default_preset: Option<i32>,
     /// Saved Proteus settings. The Add sheet picks the one named like the show being added.
@@ -238,6 +240,7 @@ impl Default for AppSettings {
             makemkv_approved: false,
             rip_dir: None,
             parallel_chunks: 1,
+            proteus_at_once: 1,
             default_preset: None,
             proteus_presets: Vec::new(),
         }
@@ -2695,6 +2698,7 @@ impl Engine {
                 .unwrap_or_else(tools::default_work_dir),
             restart,
             parallel_chunks: settings.parallel_chunks,
+            proteus_at_once: settings.proteus_at_once,
         };
         env.run_batch().await;
         drop(env);

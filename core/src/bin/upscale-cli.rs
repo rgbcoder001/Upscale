@@ -557,6 +557,7 @@ fn execute(
                 ctrl_c.cancel();
             }
         });
+        let app = AppSettings::load();
         let mut env = RunEnv {
             batch: &b,
             tools: toolset,
@@ -569,8 +570,9 @@ fn execute(
             keep_ivf,
             temp_dir: temp_dir.unwrap_or_else(|| default_temp_dir(out_dir)),
             restart: false,
-            // The app's setting (Settings → Encoding), so both encode alike on this computer
-            parallel_chunks: AppSettings::load().parallel_chunks,
+            // The app's settings (Settings → Encoding), so both encode alike on this computer
+            parallel_chunks: app.parallel_chunks,
+            proteus_at_once: app.proteus_at_once,
         };
         let results = env.run_batch().await;
         drop(env);
@@ -664,6 +666,9 @@ fn speed(path: Option<&Path>, json: bool, tools_dir: Option<PathBuf>) -> Result<
     if let Some(fps) = r.proteus {
         println!("  Proteus alone       {fps:.1}");
     }
+    if let Some(fps) = r.proteus_two {
+        println!("  Two Proteus at once {fps:.1}");
+    }
     for s in &r.av1 {
         println!("  AV1 preset {} alone  {:.1}", s.preset, s.fps);
     }
@@ -671,7 +676,7 @@ fn speed(path: Option<&Path>, json: bool, tools_dir: Option<PathBuf>) -> Result<
         println!("  Both, preset {}      {:.1}", s.preset, s.fps);
     }
     if let Some(p) = r.suggested {
-        println!("Suggested preset: {p}");
+        println!("Suggested preset: {p}, Proteus at once: {}", r.at_once);
     }
     Ok(())
 }

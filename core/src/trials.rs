@@ -43,12 +43,17 @@ pub struct PresetSpeed {
 pub struct SpeedReport {
     /// Proteus on its own; `None` without Topaz.
     pub proteus: Option<f64>,
+    /// Two Proteus at the same time, together; `None` when they couldn't run, e.g. for lack of
+    /// graphics memory.
+    pub proteus_two: Option<f64>,
     /// AV1 on its own.
     pub av1: Vec<PresetSpeed>,
     /// Both at once, as a real encode runs.
     pub both: Vec<PresetSpeed>,
     /// The preset to use, once both were timed.
     pub suggested: Option<i32>,
+    /// How many Proteus to run at once (1 or 2).
+    pub at_once: u32,
     /// The timing used a generated picture, not one of the user's files.
     pub generated: bool,
 }
@@ -77,6 +82,13 @@ fn suggest(both: &[PresetSpeed]) -> Option<i32> {
         Some(o) if o.preset > USUAL && o.fps >= usual.fps * 1.15 => o.preset,
         _ => USUAL,
     })
+}
+
+/// How many Proteus to run at once: two only if that is clearly faster and the encoder at its
+/// preset, `av1`, keeps up.
+fn suggest_at_once(one: f64, two: Option<f64>, av1: f64) -> u32 {
+    let gain = two.is_some_and(|two| two.min(av1) >= one.min(av1) * 1.1);
+    if gain { 2 } else { 1 }
 }
 
 /// A two-minute film's worth of nothing in particular: moving shapes with a little noise.
@@ -246,12 +258,19 @@ pub async fn speed_test(
     };
     let mut report = SpeedReport {
         generated: source.is_none(),
+        at_once: 1,
         ..SpeedReport::default()
     };
     let topaz = tools.topaz.as_ref();
     if topaz.is_some() {
         status("Speed test: Proteus on its own ...");
         report.proteus = Some(bench.time(topaz, None).await?.0);
+        status("Speed test: two Proteus at once ...");
+        let (a, b) = tokio::join!(bench.time(topaz, None), bench.time(topaz, None));
+        report.proteus_two = a.ok().zip(b.ok()).map(|(a, b)| a.0 + b.0);
+        if control.is_cancelled() {
+            return Err(cancelled());
+        }
     }
     status("Speed test: AV1 on its own ...");
     let usual = bench.time(None, Some(USUAL)).await?.1;
@@ -279,6 +298,15 @@ pub async fn speed_test(
         report.both.push(PresetSpeed { preset, fps });
     }
     report.suggested = suggest(&report.both);
+    let encoder = report
+        .av1
+        .iter()
+        .find(|a| Some(a.preset) == report.suggested);
+    report.at_once = suggest_at_once(
+        proteus,
+        report.proteus_two,
+        encoder.map_or(usual, |a| a.fps),
+    );
     Ok(report)
 }
 
@@ -407,6 +435,14 @@ mod tests {
         );
         assert_eq!(suggest(&at(&[(5, 9.0)])), Some(5));
         assert_eq!(suggest(&[]), None);
+    }
+
+    #[test]
+    fn suggests_two_proteus_only_when_faster() {
+        assert_eq!(suggest_at_once(4.2, Some(3.9), 9.0), 1, "the card is full");
+        assert_eq!(suggest_at_once(6.0, Some(8.0), 12.0), 2);
+        assert_eq!(suggest_at_once(9.0, Some(12.0), 9.0), 1, "the CPU is full");
+        assert_eq!(suggest_at_once(6.0, None, 12.0), 1, "no memory for two");
     }
 
     #[test]

@@ -124,6 +124,8 @@ export interface AppSettings {
   ripDir?: string | null;
   /** Chunks of an Anime AV1 job encoded at the same time on this computer (1–3). */
   parallelChunks?: number;
+  /** Pieces upscaled with Topaz at the same time on this computer (1–2). */
+  proteusAtOnce?: number;
   /** The AV1 preset Topaz upscales start with; null = 5. */
   defaultPreset?: number | null;
   proteusPresets?: ProteusPreset[];
@@ -139,9 +141,13 @@ export interface ProteusPreset {
 /** Frames per second from 1080p to 4K (core/src/trials.rs). */
 export interface SpeedReport {
   proteus: number | null;
+  /** Two Proteus at the same time, together. */
+  proteusTwo: number | null;
   av1: { preset: number; fps: number }[];
   both: { preset: number; fps: number }[];
   suggested: number | null;
+  /** How many Proteus to run at once (1 or 2). */
+  atOnce: number;
   generated: boolean;
 }
 

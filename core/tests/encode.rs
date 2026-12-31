@@ -198,7 +198,10 @@ mod topaz {
     use super::*;
 
     fn upscale(name: &str, mode: &str) -> (Bench, Output) {
-        let b = Bench::new(name, "960x540", 4);
+        upscale_of(Bench::new(name, "960x540", 4), mode, 1080)
+    }
+
+    fn upscale_of(b: Bench, mode: &str, height: u32) -> (Bench, Output) {
         let c = b.dir.join("prefix/drive_c");
         let (app, models) = (c.join("topaz"), c.join("ProgramData/m"));
         for file in [app.join("ffmpeg.exe"), models.join("auth.tpz")] {
@@ -207,12 +210,13 @@ mod topaz {
         }
         let out = b
             .cli(&["--profile", "anime-topaz", "--set", "Preset=10"])
-            .args(["--set", "Height=1080", "--set"])
+            .args(["--set", &format!("Height={height}"), "--set"])
             .arg(format!("TopazPath={}", app.display()))
             .env("UPSCALE_WINE", repo().join("core/tests/fake/topaz.sh"))
             .env("TVAI_MODEL_DIR", models)
             .env("FAKE_FFMPEG", tool("FFmpeg"))
             .env("FAKE_TOPAZ", mode)
+            .env("FAKE_LOG", b.dir.join("topaz.log"))
             .output()
             .unwrap();
         (b, out)
@@ -224,6 +228,19 @@ mod topaz {
         let (b, out) = upscale("ok", "ok");
         passed(&out);
         b.check("av1,1920,1080", 4 * 24);
+    }
+
+    /// 340 s: two chunks. Topaz for the second starts before the first has ended.
+    #[test]
+    #[ignore = "needs the tools folder"]
+    fn upscaled_chunks_overlap() {
+        let (b, out) = upscale_of(Bench::new("overlap", "320x180", 340), "ok", 360);
+        passed(&out);
+        b.check("av1,640,360", 340 * 24);
+        let runs = std::fs::read_to_string(b.dir.join("topaz.log")).unwrap();
+        // After the self-test
+        let runs: Vec<&str> = runs.lines().skip_while(|l| *l == "start").skip(1).collect();
+        assert_eq!(runs, ["start", "start", "end", "end"]);
     }
 
     #[test]

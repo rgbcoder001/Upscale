@@ -187,8 +187,8 @@ export function SettingsView() {
               </select>
               <p className="mt-0.5 text-xs text-neutral-500">
                 Encodes several chunks of an Anime AV1 job side by side on this computer. It can finish sooner on a CPU
-                with many cores; compare the fps with 1 before keeping it. Upscaling jobs always encode one chunk at a
-                time.
+                with many cores; compare the fps with 1 before keeping it. Topaz upscales have their own setting
+                below.
               </p>
             </Tip>
             <SpeedTest settings={settings} onChange={setSettings} />

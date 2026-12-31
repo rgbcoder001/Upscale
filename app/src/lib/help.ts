@@ -111,11 +111,13 @@ export const SETTINGS_HELP = {
   original: `What the Add sheet starts with for the original file. ${ADD_HELP.original}`,
   lossless: `What the Add and Rip sheets start with. ${ADD_HELP.lossless}`,
   parallelChunks:
-    "How many pieces of an Anime AV1 job encode side by side. 2 or 3 can finish sooner on a CPU with many cores; compare the fps with 1 first. Upscales always run one piece at a time.",
+    "How many pieces of an Anime AV1 job encode side by side. 2 or 3 can finish sooner on a CPU with many cores; compare the fps with 1 first. Topaz upscales have their own setting under Speed.",
+  proteusAtOnce:
+    "How many pieces of a Topaz upscale run side by side. Only a very fast graphics card gains from 2, and it needs twice the graphics memory. The speed test below measures it.",
   defaultPreset:
     "The AV1 encoder preset new Topaz upscales start with on this computer. Lower is slower, with smaller or better-looking files. The speed test below suggests one.",
   speedTest:
-    "Times Proteus, the AV1 encoder and both together on this computer (about two minutes), then suggests a preset. The queue must be stopped.",
+    "Times Proteus, the AV1 encoder and both together on this computer (about three minutes), then suggests settings. The queue must be stopped.",
   topazSetup:
     "Downloads and installs the Windows version of Topaz Video AI 7.1.5 with the Wine it needs, then opens it so you can sign in. No root needed.",
   topazSignIn: "Opens Topaz Video AI so you can sign in again. Close it when you're done.",

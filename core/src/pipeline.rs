@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
+use futures_util::stream::FuturesUnordered;
 use futures_util::{StreamExt, stream};
 use regex::Regex;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt};
@@ -107,10 +108,28 @@ pub struct RunEnv<'a> {
     pub restart: bool,
     /// Chunks encoded at the same time on encode-only jobs (1–3; 1 = one after another).
     pub parallel_chunks: u32,
+    /// Chunks upscaled with Topaz at the same time (1–2).
+    pub proteus_at_once: u32,
 }
 
 /// The most chunks encoded at once.
 pub const MAX_PARALLEL_CHUNKS: u32 = 3;
+/// The most chunks upscaled with Topaz at once.
+pub const MAX_PROTEUS: u32 = 2;
+
+/// Topaz takes this long to its first frame, which the next chunk can spend while the current
+/// one's last frames are made.
+const TOPAZ_START: f64 = 5.0;
+
+/// Whether another chunk may start. `left` has the frames still to come of each chunk that is
+/// running. With `overlap` (frames), one more may start once a running chunk is that close to
+/// its end: the GPU is about to be free, and only its encoder and checks are still to finish.
+fn may_start(left: &[u64], at_once: usize, overlap: Option<u64>) -> bool {
+    match overlap {
+        None => left.len() < at_once,
+        Some(near) => left.len() <= at_once && left.iter().filter(|l| **l > near).count() < at_once,
+    }
+}
 
 /// One line of the summary.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -976,10 +995,13 @@ impl RunEnv<'_> {
         Ok(picture::compare(&r?.1))
     }
 
-    /// An upscale keeps the GPU busy with one chunk; a second would only compete for it.
+    /// An upscale mostly keeps the GPU busy with one chunk; a second only helps where the speed
+    /// test said so.
     fn chunks_at_once(&self, p: &FilePlan) -> u32 {
         let s = &self.batch.resolved.settings;
-        if p.upscale || s.use_topaz() {
+        if s.use_topaz() {
+            self.proteus_at_once.clamp(1, MAX_PROTEUS)
+        } else if p.upscale {
             1
         } else {
             self.parallel_chunks.clamp(1, MAX_PARALLEL_CHUNKS)
@@ -1084,15 +1106,41 @@ impl RunEnv<'_> {
                 r
             }));
         }
-        let encodes = stream::iter(jobs).buffer_unordered(at_once);
+        let overlap = self.batch.resolved.settings.use_topaz();
+        // Frames per second of all chunks together, from the report below
+        let speed = AtomicU64::new(0);
         let run = async {
-            tokio::pin!(encodes);
-            while let Some(r) = encodes.next().await {
-                if let Err(why) = r? {
-                    return Ok(Err(why));
+            let mut waiting = pending.iter().zip(jobs).peekable();
+            let mut encodes = FuturesUnordered::new();
+            let mut running: Vec<(usize, u64)> = Vec::new();
+            loop {
+                let near = overlap.then(|| {
+                    let fps = speed.load(Ordering::Relaxed) as f64 / 100.0;
+                    (fps / at_once as f64 * TOPAZ_START) as u64
+                });
+                let left: Vec<u64> = running
+                    .iter()
+                    .map(|&(i, len)| len.saturating_sub(counters[i].load(Ordering::Relaxed)))
+                    .collect();
+                if waiting.peek().is_some() && may_start(&left, at_once, near) {
+                    let (&(i, a, b), job) = waiting.next().expect("peeked");
+                    running.push((i, b - a));
+                    encodes.push(async move { (i, job.await) });
+                    continue;
+                }
+                if encodes.is_empty() {
+                    return Ok(Ok(()));
+                }
+                tokio::select! {
+                    Some((i, r)) = encodes.next() => {
+                        running.retain(|c| c.0 != i);
+                        if let Err(why) = r? {
+                            return Ok(Err(why));
+                        }
+                    }
+                    () = tokio::time::sleep(Duration::from_millis(500)) => {}
                 }
             }
-            Ok(Ok(()))
         };
         // Progress for the whole file: every chunk's frames, and the size of every chunk file
         let report = async {
@@ -1105,6 +1153,7 @@ impl RunEnv<'_> {
                 let fresh: u64 = counters.iter().map(|c| c.load(Ordering::Relaxed)).sum();
                 let done = done_frames + fresh;
                 let fps = rate.add(start.elapsed().as_secs_f64(), fresh);
+                speed.store((fps * 100.0) as u64, Ordering::Relaxed);
                 let size: u64 = files
                     .iter()
                     .map(|f| std::fs::metadata(f).map(|m| m.len()).unwrap_or(0))
@@ -1485,8 +1534,10 @@ impl RunEnv<'_> {
         }
 
         let at_once = self.chunks_at_once(p) as usize;
-        if at_once > 1 && pending.len() > 1 {
-            ep.info(&format!("  Encoding {at_once} chunks at a time"));
+        if (at_once > 1 || s.use_topaz()) && pending.len() > 1 {
+            if at_once > 1 {
+                ep.info(&format!("  Encoding {at_once} chunks at a time"));
+            }
             if let Err(why) = self
                 .parallel_chunks(
                     p,
@@ -2612,6 +2663,18 @@ impl RunEnv<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_next_chunk_starts_as_one_ends() {
+        // Side by side, without overlap
+        assert!(may_start(&[], 1, None) && !may_start(&[0], 1, None));
+        assert!(may_start(&[900], 2, None) && !may_start(&[900, 0], 2, None));
+        // Topaz: one at a time, and one more near its end
+        assert!(may_start(&[], 1, Some(20)));
+        assert!(!may_start(&[900], 1, Some(20)) && may_start(&[20], 1, Some(20)));
+        assert!(!may_start(&[0, 0], 1, Some(20)), "never three pipelines");
+        assert!(!may_start(&[900, 800], 2, Some(20)) && may_start(&[900, 3], 2, Some(20)));
+    }
 
     #[test]
     fn frame_rate_check() {
