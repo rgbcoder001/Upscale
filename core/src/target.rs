@@ -350,8 +350,9 @@ impl Search<'_> {
         self.finish(group, vec![frames], encoder).await?;
 
         let group = ProcessGroup::new()?;
-        let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
-        let args = cmd::samples_vmaf_args(&out, samples, self.p.out_h, threads);
+        // Each thread keeps 4K frames of its own: more would take several GB
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get().min(6));
+        let args = cmd::samples_vmaf_args(&out, samples, threads);
         let judge = command(&self.tools.ffmpeg, &args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())

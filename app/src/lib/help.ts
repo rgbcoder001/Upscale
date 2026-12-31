@@ -41,7 +41,7 @@ export const ADD_HELP = {
   crf:
     "Quality target for the AV1 encode: lower is better quality and bigger files. Each step of 1 changes the size by roughly 10%. Blank uses the profile's default.",
   target:
-    "Instead of a CRF, a VMAF score (70 to 99) to reach against the upscaled picture. Upscale tries a few CRFs on samples, some minutes once per show, and uses the highest that reaches it for every episode. CRF 16 scores about 97; 95 is about half the size. HDR and HandBrake files keep the CRF.",
+    "Instead of a CRF, a VMAF score (70 to 99) to reach against the upscaled picture. Upscale tries a few CRFs on samples, some minutes once per show, and uses the highest that reaches it for every episode. CRF 16 scores about 97; 95 is about half the size, and softer. HDR and HandBrake files keep the CRF.",
   preset:
     "Encoder speed from 0 (slowest, smallest) to 13 (fastest). 5 is a good balance; 4 saves a little space for a lot more time, 6–8 are much faster. Blank uses 5.",
   model:

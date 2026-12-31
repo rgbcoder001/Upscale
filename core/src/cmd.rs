@@ -549,18 +549,14 @@ pub fn samples_y4m_args(list: &Path) -> Vec<OsString> {
     a
 }
 
-/// VMAF of `encoded` against the files of a concat list, frame by frame.
-pub fn samples_vmaf_args(encoded: &Path, list: &Path, h: u32, threads: usize) -> Vec<OsString> {
-    let model = if h >= 2000 {
-        ":model='version=vmaf_4k_v0.6.1'"
-    } else {
-        ""
-    };
+/// VMAF of `encoded` against the files of a concat list, frame by frame. The usual model at every
+/// size: with it CRF 16 is about 97 in 1080p and in 4K, while the 4K model gives 97 to CRF 44.
+pub fn samples_vmaf_args(encoded: &Path, list: &Path, threads: usize) -> Vec<OsString> {
     // The same tags on both, or ffmpeg converts one to match the other
     let same = "format=yuv420p10le,setsar=1,setparams=range=tv:color_primaries=bt709:\
                 color_trc=bt709:colorspace=bt709,settb=1/24,setpts=N";
     let graph = format!(
-        "[0:v:0]{same}[d];[1:v:0]{same}[r];[d][r]libvmaf=n_subsample=3:n_threads={threads}{model}"
+        "[0:v:0]{same}[d];[1:v:0]{same}[r];[d][r]libvmaf=n_subsample=3:n_threads={threads}"
     );
     let mut a = os(["-hide_banner", "-nostats", "-i"]);
     a.push(encoded.into());

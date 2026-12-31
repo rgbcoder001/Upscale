@@ -16,6 +16,8 @@ const KEEP: usize = 300;
 const RECENT: usize = 9;
 /// Files of other shows needed before they say something about size.
 const OTHERS: usize = 3;
+/// A job shorter than this is mostly start-up, and says little about longer ones.
+const WORTH_TIMING: f64 = 180.0;
 const PIXELS_4K: f64 = 3840.0 * 2160.0;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
@@ -152,7 +154,7 @@ pub fn remember(history: &mut Vec<Past>, w: &Work, seconds: Option<f64>, bytes: 
         how: w.how.clone(),
         look: w.look.clone(),
         show: w.show.clone(),
-        speed: seconds.filter(|s| *s > 0.0).map(|s| w.pixels / s),
+        speed: seconds.filter(|s| *s >= WORTH_TIMING).map(|s| w.pixels / s),
         density: bytes.map(|b| b as f64 / w.pixels),
     });
     let extra = history.len().saturating_sub(KEEP);
@@ -246,11 +248,13 @@ mod tests {
     fn only_the_latest_jobs_count_and_are_kept() {
         let mut history = Vec::new();
         for i in 0..KEEP + 50 {
-            let took = if i < KEEP { 100.0 } else { 10.0 };
+            let took = if i < KEEP { 1000.0 } else { 500.0 };
             remember(&mut history, &episode("a"), Some(took), None);
         }
         assert_eq!(history.len(), KEEP);
         let e = estimate(&episode("a"), &history, None, 1).unwrap();
-        assert_eq!(e.seconds, Some(10));
+        assert_eq!(e.seconds, Some(500));
+        remember(&mut history, &episode("b"), Some(20.0), None);
+        assert_eq!(history.last().unwrap().speed, None, "too short to tell");
     }
 }
