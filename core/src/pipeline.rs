@@ -46,6 +46,8 @@ pub struct Control {
     paused: watch::Sender<bool>,
     cancelled: watch::Sender<bool>,
     stop_after: AtomicBool,
+    /// Paused at some time since [`Control::take_was_paused`].
+    was_paused: AtomicBool,
 }
 
 impl Control {
@@ -54,11 +56,17 @@ impl Control {
             paused: watch::Sender::new(false),
             cancelled: watch::Sender::new(false),
             stop_after: AtomicBool::new(false),
+            was_paused: AtomicBool::new(false),
         })
     }
     /// Pauses the video stage by not reading frames (GPU memory stays allocated).
     pub fn pause(&self) {
+        self.was_paused.store(true, Ordering::Relaxed);
         self.paused.send_replace(true);
+    }
+    /// Whether it was paused, or still is, since the last time this was asked.
+    pub(crate) fn take_was_paused(&self) -> bool {
+        self.was_paused.swap(false, Ordering::Relaxed) || self.is_paused()
     }
     pub fn resume(&self) {
         self.paused.send_replace(false);

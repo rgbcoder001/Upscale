@@ -155,6 +155,15 @@ pub fn show_name(path: &Path) -> String {
     SPACES.replace_all(&name, " ").trim().to_string()
 }
 
+/// The show of a file, by its own name if that has one, else by its folder's.
+pub fn show_of(file: &Path) -> String {
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    match crate::episodes::episode(&name) {
+        Some(e) => e.show,
+        None => file.parent().map(show_name).unwrap_or_default(),
+    }
+}
+
 /// The Proteus settings saved for a file's show: by its own name, else its folder's
 /// (`Show/Season 1/01.mkv`).
 fn preset<'a>(presets: &'a [ProteusPreset], file: &Path) -> Option<&'a ProteusPreset> {

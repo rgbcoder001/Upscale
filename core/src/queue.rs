@@ -14,6 +14,7 @@ use serde_json::{Map, Value};
 use crate::batch::{self, Batch};
 use crate::chunks;
 use crate::claim::{BUSY_PREFIX, held_elsewhere, host_name};
+use crate::estimate::{self, Estimate, Past};
 use crate::event::{Event, Stage};
 use crate::files::{VideoFile, is_video, list_videos};
 use crate::gpu::{GpuChoice, list_gpus, pick_gpu};
@@ -345,6 +346,9 @@ pub struct Job {
     /// The show and season from the name (`Show S01E02`): the queue keeps a season together.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub series: Option<crate::episodes::Episode>,
+    /// How long it will take and how big the file gets, while it waits.
+    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub estimate: Option<Estimate>,
 }
 
 /// The job that already has `jobs[i]`'s output file: one that will write it or is writing it,
@@ -490,7 +494,14 @@ struct Rip {
     skip: bool,
 }
 
+/// What is known about this computer's speed, for the estimates.
+struct Speeds {
+    history: Vec<Past>,
+    test: Option<crate::trials::SpeedReport>,
+}
+
 struct Inner {
+    speeds: Mutex<Speeds>,
     data_dir: PathBuf,
     state: Mutex<State>,
     batches: Mutex<HashMap<String, Arc<Batch>>>,
@@ -723,6 +734,10 @@ impl Engine {
             .build()?;
         let gpu = pick_gpu(&list_gpus(&SystemRunner));
         let notify_for_progress = notify.clone();
+        let speeds = Speeds {
+            history: read_json(&data_dir.join("history.json")).unwrap_or_default(),
+            test: read_json(&data_dir.join("speed.json")),
+        };
         let engine = Self(Arc::new(Inner {
             data_dir,
             state: Mutex::new(State {
@@ -739,6 +754,7 @@ impl Engine {
             seq: AtomicU64::new(0),
             disc: Mutex::new(None),
             trial: Mutex::new(None),
+            speeds: Mutex::new(speeds),
             rip: Mutex::new(None),
             progress: {
                 let notify = notify_for_progress;
@@ -809,11 +825,49 @@ impl Engine {
 
     /// Saves the queue and tells the UI.
     fn changed(&self) {
+        self.estimate_jobs();
         let jobs = self.0.state.lock().expect("state").jobs.clone();
         let _ = write_json(&self.0.data_dir.join("queue.json"), &jobs);
         (self.0.notify)(EngineEvent::Queue {
             snapshot: self.snapshot(),
         });
+    }
+
+    /// Works out how long each waiting job will take and how big its file gets.
+    fn estimate_jobs(&self) {
+        let mut st = self.0.state.lock().expect("state");
+        let batches = self.0.batches.lock().expect("batches");
+        let speeds = self.0.speeds.lock().expect("speeds");
+        let State { jobs, settings, .. } = &mut *st;
+        for j in jobs.iter_mut() {
+            j.estimate = batches
+                .get(&j.group)
+                .filter(|_| j.state.runnable())
+                .and_then(|b| {
+                    let p = b.plans.iter().find(|p| p.file.path == j.file)?;
+                    let w = estimate::work(b, p, settings)?;
+                    let at_once = settings.proteus_at_once;
+                    estimate::estimate(&w, &speeds.history, speeds.test.as_ref(), at_once)
+                });
+        }
+    }
+
+    /// Learns from a finished job. `seconds`: how long it took, if nothing held it up.
+    fn remember_speed(
+        &self,
+        b: &Batch,
+        settings: &AppSettings,
+        seconds: Option<f64>,
+        bytes: Option<u64>,
+    ) {
+        // A test clip is mostly start-up
+        let whole = b.resolved.settings.frames == 0;
+        let work = b.plans.first().and_then(|p| estimate::work(b, p, settings));
+        if let Some(w) = work.filter(|_| whole) {
+            let mut speeds = self.0.speeds.lock().expect("speeds");
+            estimate::remember(&mut speeds.history, &w, seconds, bytes);
+            let _ = write_json(&self.0.data_dir.join("history.json"), &speeds.history);
+        }
     }
 
     fn update_job(&self, id: &str, f: impl FnOnce(&mut Job)) -> Option<Job> {
@@ -830,6 +884,8 @@ impl Engine {
     pub fn set_settings(&self, settings: AppSettings) -> Result<()> {
         write_json(&self.0.data_dir.join("settings.json"), &settings)?;
         self.0.state.lock().expect("state").settings = settings;
+        // The estimates depend on them
+        self.changed();
         Ok(())
     }
 
@@ -886,6 +942,7 @@ impl Engine {
                         planned_output: None,
                         vmaf: None,
                         series: crate::episodes::episode(&f.name),
+                        estimate: None,
                     });
                     planned.push(f);
                     added += 1;
@@ -1564,13 +1621,16 @@ impl Engine {
                 None => None,
             };
             let status = |s: &str| self.set_status(s);
-            self.0.runtime.block_on(crate::trials::speed_test(
+            let report = self.0.runtime.block_on(crate::trials::speed_test(
                 set,
                 &crate::settings::Settings::default(),
                 source,
                 control,
                 &status,
-            ))
+            ))?;
+            let _ = write_json(&self.0.data_dir.join("speed.json"), &report);
+            self.0.speeds.lock().expect("speeds").test = Some(report.clone());
+            Ok(report)
         })
     }
 
@@ -1989,6 +2049,7 @@ impl Engine {
                     planned_output: Some(t.target.clone()),
                     vmaf: None,
                     series: None,
+                    estimate: None,
                 });
                 ids.push(id);
             }
@@ -2697,6 +2758,10 @@ impl Engine {
             });
             self.changed();
 
+            let base = output_base(&job_batch, &job_batch.plans[0]);
+            let halfway = chunks::resume_note(&settings.work_dir(&base), &base).is_some();
+            control.take_was_paused();
+            let started = std::time::Instant::now();
             let outcome = self
                 .run_one(
                     &id,
@@ -2715,6 +2780,12 @@ impl Engine {
                 }
                 _ => None,
             };
+            if let Ok((JobState::Done, output, _)) = &outcome {
+                let held_up = control.take_was_paused() || halfway;
+                let took = (!held_up).then(|| started.elapsed().as_secs_f64());
+                let bytes = output.as_deref().and_then(file_size);
+                self.remember_speed(&job_batch, &settings, took, bytes);
+            }
             self.update_job(&id, |j| {
                 j.stage = None;
                 if let Some(gone) = lost {
@@ -3103,7 +3174,51 @@ mod tests {
             planned_output: None,
             vmaf: None,
             series: None,
+            estimate: None,
         }
+    }
+
+    #[test]
+    fn waiting_jobs_are_estimated_from_the_speed_test_then_from_finished_ones() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (e, _) = engine(tmp.path());
+        let mut b = planned(&["a", "b"]);
+        for p in &mut b.plans {
+            p.route = Route::Upscale;
+            p.upscale = true;
+            (p.out_w, p.out_h) = (3840, 2160);
+            p.src.duration = 1000.0;
+            p.src.frame_rate = 24.0;
+        }
+        e.0.batches
+            .lock()
+            .unwrap()
+            .insert("g".into(), Arc::new(b.clone()));
+        e.0.state.lock().unwrap().jobs = vec![job("a", JobState::Queued), job("b", JobState::Done)];
+        let now = || {
+            e.changed();
+            let jobs = e.snapshot().jobs;
+            (jobs[0].estimate, jobs[1].estimate)
+        };
+        assert_eq!(now(), (None, None));
+        e.0.speeds.lock().unwrap().test = Some(crate::trials::SpeedReport {
+            both: vec![crate::trials::PresetSpeed {
+                preset: 5,
+                fps: 4.0,
+            }],
+            ..Default::default()
+        });
+        let (waiting, done) = now();
+        assert_eq!(waiting.unwrap().seconds, Some(6000));
+        assert_eq!(done, None);
+        b.plans.remove(0);
+        e.remember_speed(&b, &e.settings(), Some(3000.0), Some(1 << 30));
+        let learned = now().0.unwrap();
+        assert_eq!(learned.seconds, Some(3000));
+        assert_eq!(learned.bytes, Some(1 << 30));
+        // Kept for the next start
+        let again = engine(tmp.path()).0;
+        assert_eq!(again.0.speeds.lock().unwrap().history.len(), 1);
     }
 
     #[test]

@@ -14,6 +14,7 @@ pub mod disk;
 pub mod drives;
 pub mod episodes;
 pub mod error;
+pub mod estimate;
 pub mod event;
 pub mod files;
 pub mod gpu;

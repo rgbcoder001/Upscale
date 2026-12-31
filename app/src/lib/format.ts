@@ -10,6 +10,32 @@ export function duration(seconds: number | null | undefined): string {
   return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
 }
 
+/** `3 h 20 min`, `12 min`: rounded, for estimates. */
+export function roughly(seconds: number): string {
+  const min = Math.max(1, Math.round(seconds / 60));
+  if (min < 60) return `${min} min`;
+  // Past an hour, to 5 minutes; past ten, to the hour
+  const m = min < 600 ? Math.round(min / 5) * 5 : Math.round(min / 60) * 60;
+  return `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`;
+}
+
+/**
+ * Seconds until the queue is done, as far as known: what the running job has left and the
+ * waiting jobs' estimates. `missing`: waiting jobs without one.
+ */
+export function timeLeft(jobs: Job[]): { seconds: number; missing: number } {
+  let seconds = 0;
+  let missing = 0;
+  for (const j of jobs) {
+    if (j.state === "running") seconds += j.progress?.etaSeconds ?? 0;
+    else if (j.state === "queued" || j.state === "interrupted") {
+      if (j.estimate?.seconds == null) missing += 1;
+      else seconds += j.estimate.seconds;
+    } else if (j.state === "analysing") missing += 1;
+  }
+  return { seconds, missing };
+}
+
 /** `1.4 GB`, `820 MB`. */
 export function bytes(n: number | null | undefined): string {
   if (n == null || n <= 0) return "";
@@ -30,7 +56,7 @@ export function sizeSummary(job: Job): { text: string; title: string } {
   const src = job.sourceBytes;
   if (!src) return { text: "", title: "" };
   const done = job.state === "done" ? job.outputBytes : null;
-  const projected = job.state === "running" ? job.progress?.projectedBytes : null;
+  const projected = job.state === "running" ? job.progress?.projectedBytes : job.estimate?.bytes;
   const out = done ?? projected;
   if (!out) return { text: bytes(src), title: "Original size" };
   const est = done ? "" : "~";
@@ -136,6 +162,7 @@ export function statusLabel(job: Job): string {
     return job.stage ? stageLabels[job.stage] : "Starting";
   }
   if (job.state === "done" && job.vmaf != null) return `Done · VMAF ${job.vmaf.toFixed(1)}`;
+  if (job.state === "queued" && job.estimate?.seconds != null) return `Queued · ~${roughly(job.estimate.seconds)}`;
   return stateLabels[job.state];
 }
 

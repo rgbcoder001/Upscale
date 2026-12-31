@@ -80,6 +80,8 @@ export interface Job {
   vmaf?: number | null;
   /** The show and season from the name (`Show S01E02`); the queue keeps a season together. */
   series?: Episode | null;
+  /** While it waits: how long it will take and how big its file gets, as far as known. */
+  estimate?: { seconds?: number; bytes?: number };
 }
 
 export interface Episode {

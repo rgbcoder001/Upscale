@@ -8,15 +8,17 @@ import {
   canEdit,
   canRemove,
   duration,
-  hasFailed,
   fraction,
+  hasFailed,
   percentChange,
   ripFraction,
   ripText,
+  roughly,
   savedText,
   savings,
   sizeSummary,
   statusLabel,
+  timeLeft,
 } from "../lib/format";
 import { DetailPanel } from "./DetailPanel";
 import { blocks, episodeName, foldedGroupOf, type Group, groupPlaceIndex, groupSummary, snapToBlocks, visibleIds } from "./groups";
@@ -104,18 +106,29 @@ function Toolbar() {
 
 function SavingsBar({ jobs }: { jobs: Job[] }) {
   const { done, before, after } = savings(jobs);
-  if (done === 0) return null;
+  const left = timeLeft(jobs);
+  const time =
+    left.seconds > 0
+      ? `about ${roughly(left.seconds)} left${left.missing ? `, without ${left.missing} ${left.missing === 1 ? "file" : "files"} that can't be estimated yet` : ""}`
+      : "";
+  if (done === 0 && !time) return null;
   const saved = savedText(before, after);
   return (
     <div className="border-b border-neutral-200 px-4 py-1.5 text-xs tabular-nums text-neutral-500 dark:border-neutral-700">
-      {done} of {jobs.length} done · {bytes(before)} → {bytes(after)} ({percentChange(before, after)})
-      {saved.text && (
+      {done > 0 && `${done} of ${jobs.length} done · ${bytes(before)} → ${bytes(after)} (${percentChange(before, after)})`}
+      {done > 0 && saved.text && (
         <>
           {" · "}
           <span className={`font-medium ${saved.grew ? "text-amber-600 dark:text-amber-400" : "text-green-700 dark:text-green-400"}`}>
             {saved.text}
           </span>
         </>
+      )}
+      {time && (
+        <span title="From the files already done on this computer, or from the speed test in Settings">
+          {done > 0 && " · "}
+          {time}
+        </span>
       )}
     </div>
   );

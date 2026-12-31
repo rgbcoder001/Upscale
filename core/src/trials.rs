@@ -31,15 +31,15 @@ const USUAL: i32 = 5;
 const BEST: i32 = 4;
 const FASTEST: i32 = 8;
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct PresetSpeed {
     pub preset: i32,
     pub fps: f64,
 }
 
 /// What a 1080p source does on this computer, going to 4K.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct SpeedReport {
     /// Proteus on its own; `None` without Topaz.
     pub proteus: Option<f64>,
