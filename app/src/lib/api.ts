@@ -129,6 +129,11 @@ export interface AppSettings {
   /** The AV1 preset Topaz upscales start with; null = 5. */
   defaultPreset?: number | null;
   proteusPresets?: ProteusPreset[];
+  /** New videos in this folder are queued by themselves; null = off. */
+  watchFolder?: string | null;
+  watchProfile?: ProfileId;
+  /** Also start the queue for them. */
+  watchStart?: boolean;
 }
 
 /** Proteus settings saved under a name, often a show's. */

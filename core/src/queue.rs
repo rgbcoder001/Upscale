@@ -76,6 +76,12 @@ pub struct AppSettings {
     pub default_preset: Option<i32>,
     /// Saved Proteus settings. The Add sheet picks the one named like the show being added.
     pub proteus_presets: Vec<ProteusPreset>,
+    /// New videos in this folder are queued by themselves ([`crate::watch`]); `None` = off.
+    pub watch_folder: Option<PathBuf>,
+    /// The profile they get.
+    pub watch_profile: ProfileId,
+    /// Also start the queue for them.
+    pub watch_start: bool,
 }
 
 /// Proteus settings the user saved under a name (often a show's).
@@ -243,6 +249,9 @@ impl Default for AppSettings {
             proteus_at_once: 1,
             default_preset: None,
             proteus_presets: Vec::new(),
+            watch_folder: None,
+            watch_profile: ProfileId::AnimeTopaz,
+            watch_start: false,
         }
     }
 }
@@ -827,17 +836,24 @@ impl Engine {
     /// Adds files and folders. A folder's videos are planned together; loose files are grouped
     /// by their folder. Files already waiting in the queue are not added twice.
     pub fn add(&self, paths: &[PathBuf], options: Map<String, Value>) -> Result<usize> {
+        if let Some(Value::String(c)) = options.get("Content")
+            && let Ok(p) = c.parse()
+        {
+            let mut st = self.0.state.lock().expect("state");
+            st.settings.last_profile = p;
+            let _ = write_json(&self.0.data_dir.join("settings.json"), &st.settings);
+        }
+        self.add_files(paths, options)
+    }
+
+    /// [`Self::add`] without remembering the profile as the one picked last.
+    fn add_files(&self, paths: &[PathBuf], options: Map<String, Value>) -> Result<usize> {
         let groups = add_groups(paths, &self.settings().output_dir)?;
 
         let mut added = 0;
         let mut to_plan = Vec::new();
         {
             let mut st = self.0.state.lock().expect("state");
-            if let Some(Value::String(c)) = options.get("Content")
-                && let Ok(p) = c.parse()
-            {
-                st.settings.last_profile = p;
-            }
             for (input, files) in groups {
                 let group = self.next_id("g");
                 let mut planned = Vec::new();
@@ -878,7 +894,6 @@ impl Engine {
                     to_plan.push((group, input, planned));
                 }
             }
-            let _ = write_json(&self.0.data_dir.join("settings.json"), &st.settings);
             let added_keys = season_keys(
                 to_plan
                     .iter()
@@ -1778,6 +1793,78 @@ impl Engine {
                 std::thread::sleep(Duration::from_secs(3));
             }
         });
+    }
+
+    /// Queues videos that arrive in the watch folder ([`crate::watch`]).
+    pub fn start_folder_watch(&self) {
+        let engine = self.clone();
+        std::thread::spawn(move || {
+            let saved = engine.0.data_dir.join("watched.json");
+            let mut watcher = crate::watch::Watcher::new(read_json(&saved));
+            loop {
+                engine.look_in_watch_folder(&mut watcher, &saved, std::time::Instant::now());
+                std::thread::sleep(crate::watch::EVERY);
+            }
+        });
+    }
+
+    fn look_in_watch_folder(
+        &self,
+        watcher: &mut crate::watch::Watcher,
+        saved: &Path,
+        now: std::time::Instant,
+    ) {
+        let settings = self.settings();
+        let folder = settings.watch_folder.clone();
+        let Some(folder) = folder.filter(|f| !f.as_os_str().is_empty()) else {
+            // Switched on again later, it starts with what is there then
+            if watcher.seen.take().is_some() {
+                let _ = std::fs::remove_file(saved);
+            }
+            return;
+        };
+        let ours: Vec<PathBuf> = {
+            let st = self.0.state.lock().expect("state");
+            let files = |j: &Job| [Some(j.file.clone()), j.output.clone()];
+            st.jobs.iter().flat_map(files).flatten().collect()
+        };
+        let mut skip = vec![settings.output_dir.clone(), settings.rips_dir()];
+        skip.extend(
+            settings
+                .temp_dir
+                .clone()
+                .filter(|d| !d.as_os_str().is_empty()),
+        );
+        let before = watcher.seen.clone();
+        let new = watcher.look(&folder, &skip, &ours, now);
+        // Saved first: after a crash a file is better left out than upscaled twice
+        if watcher.seen != before
+            && let Some(seen) = &watcher.seen
+        {
+            let _ = write_json(saved, seen);
+        }
+        if new.is_empty() {
+            return;
+        }
+        // Files that get the same options are added, and planned, together
+        let mut adds: Vec<(Map<String, Value>, Vec<PathBuf>)> = Vec::new();
+        for file in new {
+            let options = crate::watch::options(&settings, &file);
+            match adds.iter_mut().find(|(o, _)| *o == options) {
+                Some((_, files)) => files.push(file),
+                None => adds.push((options, vec![file])),
+            }
+        }
+        let mut added = 0;
+        for (options, files) in adds {
+            match self.add_files(&files, options) {
+                Ok(n) => added += n,
+                Err(e) => self.set_status(&format!("Watch folder: {e}")),
+            }
+        }
+        if added > 0 && settings.watch_start {
+            self.start();
+        }
     }
 
     /// Rips the titles one at a time. Each title is a row in the queue
@@ -2850,6 +2937,48 @@ mod tests {
             deband_available: false,
             plans,
         }
+    }
+
+    #[test]
+    fn a_video_arriving_in_the_watch_folder_is_queued() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (e, _) = engine(&tmp.path().join("data"));
+        let folder = tmp.path().join("in");
+        std::fs::create_dir_all(&folder).unwrap();
+        let saved = tmp.path().join("watched.json");
+        let mut watcher = crate::watch::Watcher::default();
+        let start = std::time::Instant::now();
+        let mut look = |e: &Engine, secs| {
+            e.look_in_watch_folder(&mut watcher, &saved, start + Duration::from_secs(secs));
+        };
+        let settings = AppSettings {
+            output_dir: tmp.path().join("out"),
+            tools_dir: tmp.path().join("no-tools"),
+            use_system_tools: true,
+            last_profile: ProfileId::Live,
+            watch_folder: Some(folder.clone()),
+            ..AppSettings::default()
+        };
+        e.set_settings(settings.clone()).unwrap();
+        look(&e, 0);
+        assert!(saved.is_file());
+        std::fs::write(folder.join("Sample Show S01E01.mkv"), b"x").unwrap();
+        look(&e, 10);
+        assert!(e.snapshot().jobs.is_empty());
+        look(&e, 40);
+        look(&e, 80);
+        let jobs = e.snapshot().jobs;
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].options["Content"], "anime-topaz");
+        assert_eq!(e.settings().last_profile, ProfileId::Live, "yours stays");
+        // Off: nothing is remembered
+        e.set_settings(AppSettings {
+            watch_folder: None,
+            ..settings
+        })
+        .unwrap();
+        look(&e, 90);
+        assert!(!saved.exists());
     }
 
     #[test]

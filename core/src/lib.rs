@@ -40,6 +40,7 @@ pub mod tracks;
 pub mod transfer;
 pub mod trials;
 pub mod util;
+pub mod watch;
 
 pub use error::{Error, Result};
 pub use event::Event;

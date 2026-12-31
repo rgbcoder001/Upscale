@@ -436,6 +436,7 @@ pub fn run() {
             allow_output(app.handle(), &engine.settings());
             // Discs open the Rip sheet
             engine.start_disc_watch();
+            engine.start_folder_watch();
             app.manage(engine);
             Ok(())
         })

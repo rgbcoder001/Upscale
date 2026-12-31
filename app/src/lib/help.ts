@@ -110,6 +110,10 @@ export const SETTINGS_HELP = {
     "Uses tools from your PATH, your package manager and your own Python instead of the tools folder. Only for setups that already have them: the versions Upscale was tested with aren't used.",
   original: `What the Add sheet starts with for the original file. ${ADD_HELP.original}`,
   lossless: `What the Add and Rip sheets start with. ${ADD_HELP.lossless}`,
+  watchFolder:
+    "New videos in this folder, and in the folders below it, are added to the queue by themselves once they've finished copying. Videos already there when you choose it are left alone. Each is added once: to upscale one again, add it yourself. Blank turns it off.",
+  watchProfile: "The profile videos from the watch folder get.",
+  watchStart: "Starts the queue as soon as a new video is found. Off, new videos wait until you press Start.",
   parallelChunks:
     "How many pieces of an Anime AV1 job encode side by side. 2 or 3 can finish sooner on a CPU with many cores; compare the fps with 1 first. Topaz upscales have their own setting under Speed.",
   proteusAtOnce:
