@@ -79,11 +79,17 @@ pub fn work(b: &Batch, p: &FilePlan, app: &AppSettings) -> Option<Work> {
         0 => src.duration * rate * kept,
         n => n as f64,
     };
+    // Which CRF a quality target needs isn't known before the job starts
+    let quality = if s.target_vmaf > 0.0 {
+        format!("vmaf {}", s.target_vmaf)
+    } else {
+        format!("crf {}", s.crf)
+    };
     let show = crate::watch::show_of(&p.file.path).to_lowercase();
     let pixels = frames * p.out_w as f64 * p.out_h as f64;
     (pixels > 0.0).then(|| Work {
         how: format!("{what} preset {}", s.preset),
-        look: format!("{} crf {} {}p", s.content, s.crf, p.out_h),
+        look: format!("{} {quality} {}p", s.content, p.out_h),
         show,
         pixels,
         preset: s.preset,

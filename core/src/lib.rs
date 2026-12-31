@@ -35,6 +35,7 @@ pub mod queue;
 pub mod report;
 pub mod rip;
 pub mod settings;
+pub mod target;
 pub mod tmdb;
 pub mod tools;
 pub mod tracks;

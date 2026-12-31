@@ -6,7 +6,7 @@ import type { ProfileId } from "./api";
 
 /** True for every profile: shown with the profile description and in the profile tooltips. */
 const HANDBRAKE_RULE =
-  "4K sources are never upscaled: they're encoded with HandBrake at their own size, with HDR10, HDR10+ and Dolby Vision kept and black bars cropped. Smaller HDR10 and HLG sources are upscaled with Topaz and stay HDR; other smaller HDR is encoded at its own size.";
+  "4K sources are never upscaled: they're encoded with HandBrake at their own size, with HDR10, HDR10+ and Dolby Vision kept and black bars cropped. Smaller HDR sources are upscaled with Topaz and stay HDR, with HDR10+ and Dolby Vision 7 and 8 kept (not on macOS); other smaller HDR is encoded at its own size.";
 
 /** One line under the profile buttons. */
 export const PROFILE_SUMMARY: Record<ProfileId, string> = {
@@ -40,6 +40,8 @@ export const ADD_HELP = {
     "DTS, DTS-HD MA, FLAC and PCM tracks can be dropped once their DD+ 5.1 copy exists, to save space. TrueHD and Atmos are always kept. Keep if you play lossless audio through a receiver.",
   crf:
     "Quality target for the AV1 encode: lower is better quality and bigger files. Each step of 1 changes the size by roughly 10%. Blank uses the profile's default.",
+  target:
+    "Instead of a CRF, a VMAF score (70 to 99) to reach against the upscaled picture. Upscale tries a few CRFs on samples, some minutes once per show, and uses the highest that reaches it for every episode. CRF 16 scores about 97; 95 is about half the size. HDR and HandBrake files keep the CRF.",
   preset:
     "Encoder speed from 0 (slowest, smallest) to 13 (fastest). 5 is a good balance; 4 saves a little space for a lot more time, 6–8 are much faster. Blank uses 5.",
   model:

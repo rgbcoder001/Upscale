@@ -102,11 +102,11 @@ struct Bench<'a> {
 }
 
 /// A child's stdout as the next one's stdin.
-fn handover(child: &mut Child) -> Result<Stdio> {
+pub(crate) fn handover(child: &mut Child) -> Result<Stdio> {
     Ok(child.stdout.take().expect("piped").try_into()?)
 }
 
-fn spawn(
+pub(crate) fn spawn(
     group: &ProcessGroup,
     program: &Path,
     args: &[OsString],
@@ -123,7 +123,7 @@ fn spawn(
     Ok(child)
 }
 
-fn spawn_topaz(
+pub(crate) fn spawn_topaz(
     group: &ProcessGroup,
     topaz: &Topaz,
     filter: &str,

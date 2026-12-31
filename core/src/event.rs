@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 pub enum Stage {
     /// vspipe --info (and building the source index on first use).
     Reading,
+    /// Finding the CRF for the quality target.
+    Target,
     /// Finding scene cuts for chunked encoding.
     Scenes,
     /// Upscaling + encoding, or the HandBrake encode.

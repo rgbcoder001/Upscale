@@ -36,6 +36,8 @@ export interface AddForm {
   /** With Tracks only: make the DD+ track again from the lossless one, replacing the old DD+. */
   rebuildDdPlus: boolean;
   crf: string;
+  /** VMAF to reach instead of a fixed CRF; blank = use the CRF. */
+  target: string;
   preset: string;
   /** Anime (vs-mlrt) model: Real-CUGAN, or Real-ESRGAN AnimeVideo v3 alone or with waifu2x mixed in. */
   model: "cugan" | "esrgan" | "esrgan-blend";
@@ -68,6 +70,7 @@ export function defaultForm(profile: ProfileId, original: OriginalFile = "keep",
     tracksOnly: false,
     rebuildDdPlus: false,
     crf: "",
+    target: "",
     preset: "",
     model: "cugan",
     height: "auto",
@@ -131,6 +134,7 @@ export function formFromOptions(options: Record<string, unknown>, fallback: Prof
     }
   }
   if (Number.isInteger(o.Crf)) f.crf = String(take("Crf"));
+  if (typeof o.TargetVmaf === "number" && o.TargetVmaf > 0) f.target = String(take("TargetVmaf"));
   if (Number.isInteger(o.Preset)) f.preset = String(take("Preset"));
   if (upscales(profile) && (o.Height === 1080 || o.Height === 2160)) {
     f.height = String(take("Height")) as AddForm["height"];
@@ -204,6 +208,11 @@ export function buildOptions(f: AddForm): Record<string, unknown> {
   if (f.tracksOnly) o.TracksOnly = true;
   if (f.tracksOnly && f.rebuildDdPlus) o.RebuildDdPlus = true;
   if (video && f.crf.trim()) o.Crf = int(f.crf, "CRF");
+  if (video && f.target.trim()) {
+    const target = Number(f.target);
+    if (!(target >= 70 && target <= 99)) throw new Error("The quality target is a VMAF score from 70 to 99");
+    o.TargetVmaf = target;
+  }
   if (video && f.preset.trim()) o.Preset = int(f.preset, "Preset");
   if (!video) {
     // nothing else about the video

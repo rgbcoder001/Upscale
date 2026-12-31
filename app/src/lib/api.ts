@@ -39,7 +39,7 @@ export interface RipProgress {
   etaSeconds: number | null;
 }
 
-export type Stage = "reading" | "scenes" | "video" | "joining" | "verify" | "audio" | "muxing" | "compare" | "quality";
+export type Stage = "target" | "reading" | "scenes" | "video" | "joining" | "verify" | "audio" | "muxing" | "compare" | "quality";
 
 export interface JobProgress {
   framesDone: number;

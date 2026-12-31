@@ -531,6 +531,45 @@ pub fn vmaf_args(
     a
 }
 
+/// y4m on stdin, stored as it is.
+pub fn lossless_args(out: &Path) -> Vec<OsString> {
+    let mut a = os(["-v", "error", "-y", "-f", "yuv4mpegpipe", "-i", "-"]);
+    a.extend(os([
+        "-c:v", "ffv1", "-level", "3", "-slices", "16", "-g", "1",
+    ]));
+    a.push(out.into());
+    a
+}
+
+/// The files of a concat list as one y4m on stdout.
+pub fn samples_y4m_args(list: &Path) -> Vec<OsString> {
+    let mut a = os(["-v", "error", "-f", "concat", "-safe", "0", "-i"]);
+    a.push(list.into());
+    a.extend(os(["-f", "yuv4mpegpipe", "-strict", "-1", "-"]));
+    a
+}
+
+/// VMAF of `encoded` against the files of a concat list, frame by frame.
+pub fn samples_vmaf_args(encoded: &Path, list: &Path, h: u32, threads: usize) -> Vec<OsString> {
+    let model = if h >= 2000 {
+        ":model='version=vmaf_4k_v0.6.1'"
+    } else {
+        ""
+    };
+    // The same tags on both, or ffmpeg converts one to match the other
+    let same = "format=yuv420p10le,setsar=1,setparams=range=tv:color_primaries=bt709:\
+                color_trc=bt709:colorspace=bt709,settb=1/24,setpts=N";
+    let graph = format!(
+        "[0:v:0]{same}[d];[1:v:0]{same}[r];[d][r]libvmaf=n_subsample=3:n_threads={threads}{model}"
+    );
+    let mut a = os(["-hide_banner", "-nostats", "-i"]);
+    a.push(encoded.into());
+    a.extend(os(["-f", "concat", "-safe", "0", "-i"]));
+    a.push(list.into());
+    a.extend(os(["-filter_complex", &graph, "-f", "null", "-"]));
+    a
+}
+
 /// The score from libvmaf's `VMAF score: 95.123456` line.
 pub fn parse_vmaf(log: &str) -> Option<f64> {
     log.lines()

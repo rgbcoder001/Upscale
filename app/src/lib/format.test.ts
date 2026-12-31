@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildOptions, defaultForm, withoutGrain } from "../queue/options";
+import { buildOptions, defaultForm, formFromOptions, withoutGrain } from "../queue/options";
 import type { Job } from "./api";
 import { bytes, canRemove, duration, overall, percentChange, ripFraction, ripText, roughly, savedText, savings, sizeSummary, statusLabel, timeLeft } from "./format";
 
@@ -73,6 +73,13 @@ describe("format", () => {
 describe("Add sheet options", () => {
   it("leaves automatic settings unset", () => {
     expect(buildOptions(defaultForm("anime"))).toEqual({ Content: "anime" });
+  });
+
+  it("takes a quality target from 70 to 99", () => {
+    const of = (target: string) => buildOptions({ ...defaultForm("cg"), target });
+    expect(of("95.5")).toEqual({ Content: "cg", TargetVmaf: 95.5 });
+    for (const bad of ["100", "16", "high"]) expect(() => of(bad)).toThrow("quality target");
+    expect(formFromOptions({ Content: "cg", TargetVmaf: 95.5 }, "cg").target).toBe("95.5");
   });
 
   it("maps every option to a script setting", () => {

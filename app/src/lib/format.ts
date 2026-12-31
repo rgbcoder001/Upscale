@@ -111,6 +111,7 @@ export function fraction(job: Job): number | null {
 }
 
 const stageLabels: Record<Stage, string> = {
+  target: "Finding the CRF",
   reading: "Reading source",
   scenes: "Finding scene cuts",
   video: "Upscaling + encoding",

@@ -107,7 +107,7 @@ pub const HDR10PLUS: Pinned = if LINUX {
     HDR10PLUS_WINDOWS
 };
 
-/// 7-Zip 26.05's standalone extractor (for the vs-mlrt archive).
+/// 7-Zip 26.07's standalone extractor (for the vs-mlrt archive).
 pub const SEVEN_ZIP: Pinned = Pinned {
     name: "7zr.exe",
     url: "https://github.com/ip7z/7zip/releases/download/26.07/7zr.exe",

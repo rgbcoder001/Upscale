@@ -573,7 +573,7 @@ fn execute(
         )?;
     }
 
-    let b = batch::prepare(
+    let mut b = batch::prepare(
         path,
         options,
         out_dir,
@@ -609,6 +609,13 @@ fn execute(
             }
         });
         let app = AppSettings::load();
+        let temp_dir = temp_dir.unwrap_or_else(|| default_temp_dir(out_dir));
+        let store = upscale_core::tools::app_data_dir().join("crf.json");
+        let status = |s: &str| log.info(s);
+        upscale_core::target::settle(
+            &mut b, &toolset, &vpy, &temp_dir, &store, &control, &log, &status,
+        )
+        .await;
         let mut env = RunEnv {
             batch: &b,
             tools: toolset,
@@ -619,7 +626,7 @@ fn execute(
             events: tx,
             control,
             keep_ivf,
-            temp_dir: temp_dir.unwrap_or_else(|| default_temp_dir(out_dir)),
+            temp_dir,
             restart: false,
             // The app's settings (Settings → Encoding), so both encode alike on this computer
             parallel_chunks: app.parallel_chunks,

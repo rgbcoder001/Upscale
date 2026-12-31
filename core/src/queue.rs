@@ -2840,8 +2840,24 @@ impl Engine {
             }
             last
         });
+        let temp_dir = b
+            .plans
+            .first()
+            .map(|p| settings.work_dir(&output_base(b, p)))
+            .unwrap_or_else(tools::default_work_dir);
+        let mut b = b.clone();
+        if b.resolved.settings.target_vmaf > 0.0 {
+            self.update_job(id, |j| j.stage = Some(Stage::Target));
+            let store = self.0.data_dir.join("crf.json");
+            let status = |s: &str| self.set_status(s);
+            crate::target::settle(
+                &mut b, &tools, &vpy, &temp_dir, &store, &control, &log, &status,
+            )
+            .await;
+            self.set_status("");
+        }
         let mut env = RunEnv {
-            batch: b,
+            batch: &b,
             tools,
             vpy,
             runner: &runner,
@@ -2850,11 +2866,7 @@ impl Engine {
             events: tx,
             control,
             keep_ivf: false,
-            temp_dir: b
-                .plans
-                .first()
-                .map(|p| settings.work_dir(&output_base(b, p)))
-                .unwrap_or_else(tools::default_work_dir),
+            temp_dir,
             restart,
             parallel_chunks: settings.parallel_chunks,
             proteus_at_once: settings.proteus_at_once,
