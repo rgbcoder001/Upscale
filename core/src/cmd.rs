@@ -249,6 +249,13 @@ pub fn ffmpeg_svt_args(s: &Settings, vc: &VideoColor, out: &Path) -> Vec<OsStrin
         "yuv4mpegpipe".into(),
         "-i".into(),
         "-".into(),
+        // y4m carries no colour information. Without it ffmpeg takes the frames for BT.601 and
+        // converts them to the output's matrix, which they are already in
+        "-vf".into(),
+        format!(
+            "setparams=range=tv:color_primaries={}:color_trc={}:colorspace={}",
+            vc.prim_name, vc.trc_name, vc.mat_name
+        ),
         "-c:v".into(),
         "libsvtav1".into(),
         "-crf".into(),
@@ -1122,6 +1129,7 @@ mod tests {
             new_name: Some(format!("{iso} {codec}")),
             channels: 6,
             bytes: None,
+            events: None,
         };
         let tp = TrackPlan {
             audio_tracks: vec![track(1, "eng", "DTS"), track(2, "spa", "DTS")],

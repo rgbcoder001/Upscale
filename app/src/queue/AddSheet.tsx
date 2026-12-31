@@ -252,26 +252,11 @@ export function AddSheet({ paths, defaults, edit }: { paths: string[]; defaults:
                     </Field>
                   </>
                 ) : usesTopaz(form.profile) ? (
-                  <>
-                  <Field label="Upscaler" help={form.profile === "anime-topaz" ? ADD_HELP.autoPick : ADD_HELP.topazModel}>
-                    <select className={input} value={form.topazModel} onChange={(e) => set("topazModel", e.target.value as AddForm["topazModel"])}>
-                      {form.profile === "anime-topaz" ? (
-                        <>
-                          <option value="auto">Auto (picked per show)</option>
-                          <option value="proteus">Topaz Proteus (clean sources)</option>
-                        </>
-                      ) : (
-                        <option value="auto">Topaz Proteus</option>
-                      )}
-                      <option value="iris">Topaz Iris (noisy, VHS or low-quality SD)</option>
-                    </select>
-                  </Field>
                   <div className="col-span-2">
-                    <Field label="Topaz tvai_up settings" help={ADD_HELP.topaz} hint="Blank = the Topaz model's preset">
+                    <Field label="Topaz tvai_up settings" help={ADD_HELP.topaz} hint="Blank = Proteus with Upscale's settings">
                       <input className={input} value={form.topazFilter} onChange={(e) => set("topazFilter", e.target.value)} />
                     </Field>
                   </div>
-                  </>
                 ) : null}
               </>
             )}

@@ -173,6 +173,64 @@ jobs:
             target/release/bundle/macos/*.app.tar.gz.sig
             target/release/upscale-cli-macos-arm64.tar.gz
 
+  rust-linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev patchelf xdg-utils
+      - run: bash -n resources/linux/setup-topaz.sh
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      # tauri::generate_context! needs the built frontend in app/dist.
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: app/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile && pnpm build
+        working-directory: app
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+
+  # An AppImage for x86_64. Built on the oldest supported Ubuntu, so it runs on older systems too.
+  build-linux:
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    needs: [frontend, rust-linux]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev patchelf xdg-utils
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: app/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+        working-directory: app
+      - run: pnpm bundle:linux --config src-tauri/tauri.updater.conf.json
+        working-directory: app
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      - run: tar -czf target/release/upscale-cli-linux-x86_64.tar.gz -C target/release upscale-cli -C ../../resources scripts
+      - uses: actions/upload-artifact@v7
+        with:
+          name: upscale-linux
+          path: |
+            target/release/bundle/appimage/*.AppImage
+            target/release/bundle/appimage/*.AppImage.sig
+            target/release/upscale-cli-linux-x86_64.tar.gz
+
   # A GitHub Release for each v* tag, with the installers and CLIs attached, plus latest.json for
   # the apps' updater (the endpoint in tauri.conf.json reads it from the latest release). The notes
   # come from .github/release-notes/<tag>.md when that file exists.
@@ -180,12 +238,13 @@ jobs:
   # Windows doesn't wait for macOS: GitHub's Mac runners are sometimes unavailable for hours. When
   # build-macos didn't finish, the release goes out with the Windows files and a latest.json for
   # Windows only. Re-running the failed jobs (gh run rerun <id> --failed) builds macOS again and
-  # runs this job once more, which adds the Mac files and rewrites latest.json for both.
+  # runs this job once more, which adds the Mac files and rewrites latest.json for both. Linux is
+  # treated the same way.
   release:
     if: >-
       always() && startsWith(github.ref, 'refs/tags/v') &&
       needs.build-windows.result == 'success'
-    needs: [build-windows, build-macos]
+    needs: [build-windows, build-macos, build-linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -218,6 +277,14 @@ jobs:
           else
             echo "::warning::No macOS build: publishing Windows only. Re-run the failed jobs to add macOS."
           fi
+          export LINUX_SIG="" LINUX_URL=""
+          linux=$(find dist -name '*.AppImage' | head -n1)
+          if [ -n "$linux" ]; then
+            files+=("$linux" resources/linux/setup-topaz.sh)
+            LINUX_SIG="$(cat "$linux.sig")" LINUX_URL="$base/$(basename "$linux")"
+          else
+            echo "::warning::No Linux build in this release. Re-run the failed jobs to add it."
+          fi
           notes=".github/release-notes/$TAG.md"
           export NOTES=""
           [ -f "$notes" ] && NOTES=$(cat "$notes")
@@ -225,6 +292,8 @@ jobs:
           platforms = {"windows-x86_64": {"signature": e["WIN_SIG"], "url": e["WIN_URL"]}}
           if e["MAC_URL"]:
               platforms["darwin-aarch64"] = {"signature": e["MAC_SIG"], "url": e["MAC_URL"]}
+          if e["LINUX_URL"]:
+              platforms["linux-x86_64"] = {"signature": e["LINUX_SIG"], "url": e["LINUX_URL"]}
           print(json.dumps({"version": e["VERSION"], "notes": e["NOTES"], "pub_date": e["DATE"],
                             "platforms": platforms}, indent=2))' > dist/latest.json
           files+=(dist/latest.json)

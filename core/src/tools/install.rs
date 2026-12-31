@@ -96,38 +96,47 @@ pub fn release_assets(release: &Value) -> Vec<Asset> {
 pub struct Package {
     pub winget: &'static str,
     pub brew: &'static str,
+    /// Its Arch Linux package, for the hint when it's missing.
+    pub arch: &'static str,
 }
 
 pub const MKVTOOLNIX: Package = Package {
     winget: "MoritzBunkus.MKVToolNix",
     brew: "mkvtoolnix",
+    arch: "mkvtoolnix-cli",
 };
 pub const FFMPEG: Package = Package {
     winget: "Gyan.FFmpeg",
     brew: "ffmpeg",
+    arch: "ffmpeg",
 };
 pub const PYTHON: Package = Package {
     winget: "Python.Python.3.13",
     brew: "python@3.12",
+    arch: "python",
 };
 pub const HANDBRAKE: Package = Package {
     winget: "HandBrake.HandBrake.CLI",
     brew: "handbrake",
+    arch: "handbrake-cli",
 };
 pub const SEVEN_ZIP: Package = Package {
     winget: "7zip.7zip",
     brew: "sevenzip",
+    arch: "7zip",
 };
 /// Windows only: on macOS `tools::makemkv` installs it from makemkv.com (Homebrew's cask is
 /// disabled because the app isn't notarized).
 pub const MAKEMKV: Package = Package {
     winget: "GuinpinSoft.MakeMKV",
     brew: "",
+    arch: "makemkv",
 };
 /// Only upgraded on macOS (SvtAv1EncApp); on Windows SVT-AV1 comes with FFmpeg.
 pub const SVT_AV1: Package = Package {
     winget: "",
     brew: "svt-av1",
+    arch: "svt-av1",
 };
 
 impl Package {
@@ -135,6 +144,8 @@ impl Package {
     pub fn id(&self) -> &'static str {
         if cfg!(windows) {
             self.winget
+        } else if cfg!(target_os = "linux") {
+            self.arch
         } else {
             self.brew
         }
@@ -160,10 +171,20 @@ pub fn winget_args(id: &str, upgrade: bool) -> Vec<OsString> {
 }
 
 impl Installer<'_> {
-    /// Installs `pkg` (or upgrades it) with winget on Windows and Homebrew elsewhere.
+    /// Installs `pkg` (or upgrades it) with winget on Windows and Homebrew on macOS. On Linux
+    /// that takes the distribution's package manager and root, so it's left to the user: a
+    /// missing tool is an error that names it, and upgrades come with the system's.
     pub fn package(&self, pkg: Package, upgrade: bool) -> Result<()> {
         if cfg!(windows) {
             self.winget(pkg.winget, upgrade)
+        } else if cfg!(target_os = "linux") {
+            if upgrade {
+                return Ok(());
+            }
+            Err(Error::Tool(format!(
+                "{0} is not installed. Install it with your distribution's package manager (Arch/CachyOS: sudo pacman -S {0}), then try again.",
+                pkg.arch
+            )))
         } else {
             self.brew(pkg.brew, upgrade)
         }
@@ -405,6 +426,8 @@ mod tests {
             HANDBRAKE.id(),
             if cfg!(windows) {
                 "HandBrake.HandBrake.CLI"
+            } else if cfg!(target_os = "linux") {
+                "handbrake-cli"
             } else {
                 "handbrake"
             }

@@ -175,10 +175,10 @@ impl AppSettings {
         read_json(&tools::app_data_dir().join("settings.json")).unwrap_or_default()
     }
 
-    /// Tools from PATH (Homebrew) instead of the private folder: the setting, and always
-    /// outside Windows, where the private downloads have no builds.
+    /// Tools from PATH (Homebrew) instead of the private folder: the setting, and always on
+    /// macOS, where the private downloads have no builds.
     pub fn system_tools(&self) -> bool {
-        self.use_system_tools || !cfg!(windows)
+        self.use_system_tools || !tools::PRIVATE_TOOLS
     }
 
     /// Where raw rips go: the Rip folder, else `<temp or local work folder>/rips`.
@@ -217,7 +217,7 @@ impl Default for AppSettings {
             tools_dir: tools::default_tools_dir(),
             last_profile: ProfileId::AnimeTopaz,
             temp_dir: None,
-            use_system_tools: !cfg!(windows),
+            use_system_tools: !tools::PRIVATE_TOOLS,
             original_file: OriginalFile::Keep,
             drop_lossless: false,
             library_folders: Vec::new(),
@@ -1825,8 +1825,12 @@ impl Engine {
             *engine.0.rip.lock().expect("rip") = None;
             if !cancelled && ripped == n {
                 if let Some(dev) = crate::rip::eject_device(&request.source) {
-                    let args: Vec<std::ffi::OsString> = vec!["eject".into(), dev.into()];
-                    let _ = SystemRunner.output(Path::new("/usr/sbin/diskutil"), &args);
+                    if cfg!(target_os = "linux") {
+                        let _ = SystemRunner.output(Path::new("eject"), &[dev.into()]);
+                    } else {
+                        let args: Vec<std::ffi::OsString> = vec!["eject".into(), dev.into()];
+                        let _ = SystemRunner.output(Path::new("/usr/sbin/diskutil"), &args);
+                    }
                 } else if let Some(drive) = crate::rip::windows_drive(&request.source)
                     && let Ok(powershell) = which::which("powershell")
                 {
@@ -1959,7 +1963,7 @@ impl Engine {
         ));
         self.update_job(&job.id, |j| j.state = JobState::Ripping);
         self.changed();
-        let mut child = std::process::Command::new(con)
+        let mut child = crate::platform::std_command(con)
             .args(crate::rip::rip_args(&rip.source, rip.index, &dir))
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())

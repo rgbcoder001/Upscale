@@ -117,7 +117,7 @@ pub fn latest_release(releases: &Value) -> Option<Version> {
 pub fn init_btbn(inst: &Installer) -> Option<PathBuf> {
     let root = inst.tools_dir.join("ffmpeg");
     let existing = find_file(&root, &super::exe("ffmpeg"));
-    if !inst.update || !cfg!(windows) {
+    if !inst.update || !super::PRIVATE_TOOLS {
         return existing;
     }
     match super::private::init_ffmpeg(inst) {

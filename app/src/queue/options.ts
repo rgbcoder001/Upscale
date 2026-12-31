@@ -41,11 +41,6 @@ export interface AddForm {
   model: "cugan" | "esrgan" | "esrgan-blend";
   /** Upscaled output height. Auto: 1080p for SD and 720p sources, 4K for the rest (the engine's default). */
   height: "auto" | "2160" | "1080";
-  /**
-   * Topaz model: Proteus or Iris (noisy, tape and low-bitrate SD). Auto: Anime (Topaz) picks per
-   * show (Real-ESRGAN + waifu2x for clean SD, Iris for poor SD, Proteus for 720p and up); CG uses Proteus.
-   */
-  topazModel: "auto" | "proteus" | "iris";
   denoise: "auto" | "none" | "light" | "strong";
   native: "auto" | "off";
   topazFilter: string;
@@ -76,7 +71,6 @@ export function defaultForm(profile: ProfileId, original: OriginalFile = "keep",
     preset: "",
     model: "cugan",
     height: "auto",
-    topazModel: "auto",
     denoise: "auto",
     native: "auto",
     topazFilter: "",
@@ -118,7 +112,7 @@ const PICK_KEYS = ["Picked", "PickNote"];
 export function formFromOptions(options: Record<string, unknown>, fallback: ProfileId): AddForm {
   const o = { ...options };
   if (o.SourceIsRip === true) for (const k of RIP_KEYS) delete o[k];
-  // The engine's per-show pick: an edited job is looked at again
+  // The engine's per-show pick (AutoPick, off by default): an edited job is looked at again
   for (const k of PICK_KEYS) delete o[k];
   const take = (k: string) => {
     const v = o[k];
@@ -157,12 +151,6 @@ export function formFromOptions(options: Record<string, unknown>, fallback: Prof
       delete o.NativeHeight;
     }
   } else if (usesTopaz(profile)) {
-    const model = typeof o.TopazModel === "string" ? o.TopazModel.toLowerCase() : "";
-    // Proteus is CG's own default, so there it stays in Advanced
-    if (model === "iris" || (model === "proteus" && profile === "anime-topaz")) {
-      f.topazModel = model;
-      delete o.TopazModel;
-    }
     if (typeof o.TopazFilter === "string") f.topazFilter = take("TopazFilter") as string;
   }
   if (o.SvtParams === withoutGrain(profile === "live" ? LIVE_SVT_PARAMS : DEFAULT_SVT_PARAMS)) {
@@ -226,7 +214,6 @@ export function buildOptions(f: AddForm): Record<string, unknown> {
     if (f.model === "cugan" && f.denoise !== "auto") o.Noise = noise[f.denoise];
     if (f.native === "off") o.NativeHeight = 0;
   } else if (usesTopaz(f.profile)) {
-    if (f.topazModel === "iris" || (f.topazModel === "proteus" && f.profile === "anime-topaz")) o.TopazModel = f.topazModel;
     if (f.topazFilter.trim()) o.TopazFilter = f.topazFilter.trim();
   }
   if (video && upscales(f.profile) && f.height !== "auto") o.Height = Number(f.height);

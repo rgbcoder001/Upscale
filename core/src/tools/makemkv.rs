@@ -126,6 +126,8 @@ pub fn detach_args(mount: &Path) -> Vec<OsString> {
 pub fn find_makemkvcon() -> Option<PathBuf> {
     let candidates: Vec<PathBuf> = if cfg!(target_os = "macos") {
         vec![Path::new(MAC_APP).join("Contents/MacOS/makemkvcon")]
+    } else if cfg!(target_os = "linux") {
+        return super::find_exe("makemkvcon", &[]);
     } else {
         ["ProgramFiles(x86)", "ProgramFiles"]
             .iter()

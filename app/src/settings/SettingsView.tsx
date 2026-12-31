@@ -103,7 +103,7 @@ export function SettingsView() {
               value={settings.toolsDir}
               onChange={(toolsDir) => setSettings({ ...settings, toolsDir })}
               help={SETTINGS_HELP.toolsDir}
-              hint="Python with VapourSynth, vs-mlrt, FFmpeg, MKVToolNix and HandBrakeCLI are downloaded here (about 4–5 GB, checked against SHA-256). Point it at an existing tools folder to reuse its vs-mlrt and FFmpeg."
+              hint="Python with VapourSynth, FFmpeg, MKVToolNix and, on Windows, vs-mlrt and HandBrakeCLI are downloaded here (about 4–5 GB on Windows, 1 GB on Linux, checked against SHA-256). Point it at an existing tools folder to reuse its vs-mlrt and FFmpeg."
             />
             <FolderField
               label="Temp folder"
@@ -120,7 +120,7 @@ export function SettingsView() {
                   onChange={(e) => setSettings({ ...settings, useSystemTools: e.target.checked })}
                 />
                 <span>
-                  Use system tools (PATH, winget, your own Python) instead of the tools folder
+                  Use system tools (PATH, your own Python) instead of the tools folder
                   <InfoMark />
                 </span>
               </label>

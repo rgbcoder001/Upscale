@@ -1,0 +1,13 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "build": {
+    "beforeBuildCommand": "pnpm build && cargo build --release -p upscale-core --bin upscale-cli"
+  },
+  "bundle": {
+    "resources": {
+      "../../resources/scripts/*": "scripts/",
+      "../../resources/linux/setup-topaz.sh": "setup-topaz.sh",
+      "../../target/release/upscale-cli": "upscale-cli"
+    }
+  }
+}

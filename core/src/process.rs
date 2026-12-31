@@ -60,7 +60,7 @@ impl Runner for SystemRunner {
 /// A `Command` for `exe` with the platform flags every child process gets.
 pub fn command(exe: &Path) -> Command {
     #[allow(unused_mut)]
-    let mut cmd = Command::new(exe);
+    let mut cmd = crate::platform::std_command(exe);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

@@ -1,5 +1,5 @@
 //! The exact tool versions this release of Upscale installs in the private tools folder
-//! (Windows). Every computer on the same Upscale version gets the same, tested set, and an
+//! (Windows and Linux). Every computer on the same Upscale version gets the same, tested set, and an
 //! upstream release can't break a new install. New tool versions come with Upscale updates:
 //! when a pin changes, the tool is replaced the next time tools are checked (a batch start or
 //! Update tools), and only then.
@@ -11,7 +11,8 @@
 //!
 //! Not pinned: MakeMKV (its trial and beta keys need a current version) and the optional
 //! deband plugin. Tools from PATH, winget or Homebrew ("Use system tools", and always on
-//! macOS) are whatever those install.
+//! macOS) are whatever those install. HandBrake publishes no plain Linux build, so on Linux it
+//! comes from the distribution's own package.
 
 use super::fetch::Download;
 
@@ -42,7 +43,7 @@ impl Pinned {
 }
 
 /// Python 3.12 (python-build-standalone 20261026).
-pub const PYTHON: Pinned = Pinned {
+const PYTHON_WINDOWS: Pinned = Pinned {
     name: "cpython-3.12.16+20261026-x86_64-pc-windows-msvc-install_only.tar.gz",
     url: "https://github.com/astral-sh/python-build-standalone/releases/download/20261026/cpython-3.12.16%2B20261026-x86_64-pc-windows-msvc-install_only.tar.gz",
     sha256: "590dfcbe3a34c07301e6332e13e2188b98655cd072b08afa45a7998dc4c22bc5",
@@ -50,7 +51,7 @@ pub const PYTHON: Pinned = Pinned {
 };
 
 /// FFmpeg 9.0.2 with libsvtav1 (BtbN, the October 2026 month-end build).
-pub const FFMPEG: Pinned = Pinned {
+const FFMPEG_WINDOWS: Pinned = Pinned {
     name: "ffmpeg-n9.0.2-39-g7adfbe40dc-win64-gpl-9.0.zip",
     url: "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-10-31-12-59/ffmpeg-n9.0.2-39-g7adfbe40dc-win64-gpl-9.0.zip",
     sha256: "693f3e224bc184b40524a62ca47526cfebaf2504414021b92fe75f677ad868b9",
@@ -58,7 +59,7 @@ pub const FFMPEG: Pinned = Pinned {
 };
 
 /// MKVToolNix 103.0 portable.
-pub const MKVTOOLNIX: Pinned = Pinned {
+const MKVTOOLNIX_WINDOWS: Pinned = Pinned {
     name: "mkvtoolnix-64-bit-103.0.zip",
     url: "https://mkvtoolnix.download/windows/releases/103.0/mkvtoolnix-64-bit-103.0.zip",
     sha256: "c860a10c707cb1ee587d1464f6171842f2ada3bb6f031dfff55fec75542f0417",
@@ -117,7 +118,7 @@ pub fn vs_mlrt(flavor: &str) -> Option<&'static [Pinned]> {
     }
 }
 
-/// One pinned Python wheel: name, version and the SHA-256 of its Windows wheel.
+/// One pinned Python wheel: name, version and the SHA-256 of its wheel for this OS.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Wheel {
     pub name: &'static str,
@@ -127,7 +128,7 @@ pub struct Wheel {
 
 /// VapourSynth R79 and the plugins `upscale.vpy` needs (`VS_PACKAGES`). R79 is the newest
 /// release vs-mlrt's plugins work with, and bestsource stays below 22.
-pub const VS_WHEELS: &[Wheel] = &[
+const VS_WHEELS_WINDOWS: &[Wheel] = &[
     Wheel {
         name: "vapoursynth",
         version: "79",
@@ -160,12 +161,97 @@ pub const VS_WHEELS: &[Wheel] = &[
     },
 ];
 
+const PYTHON_LINUX: Pinned = Pinned {
+    name: "cpython-3.12.16+20261026-x86_64-unknown-linux-gnu-install_only.tar.gz",
+    url: "https://github.com/astral-sh/python-build-standalone/releases/download/20261026/cpython-3.12.16%2B20261026-x86_64-unknown-linux-gnu-install_only.tar.gz",
+    sha256: "6a79e922e50006b601f29e688407659da1c2b86ebcd4e9c7254cf234be8b89de",
+    size: 67_921_566,
+};
+
+const FFMPEG_LINUX: Pinned = Pinned {
+    name: "ffmpeg-n9.0.2-39-g7adfbe40dc-linux64-gpl-9.0.tar.xz",
+    url: "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-10-31-12-59/ffmpeg-n9.0.2-39-g7adfbe40dc-linux64-gpl-9.0.tar.xz",
+    sha256: "73e29a56974ae5a651133a04584c7483b21afe941e17dc91d79814a758b608d3",
+    size: 153_175_100,
+};
+
+/// An AppImage, unpacked on install. MKVToolNix publishes no hash for it: this is the file as
+/// downloaded from mkvtoolnix.download on 2026-12-30.
+const MKVTOOLNIX_LINUX: Pinned = Pinned {
+    name: "MKVToolNix_GUI-103.0-x86_64.AppImage",
+    url: "https://mkvtoolnix.download/appimage/MKVToolNix_GUI-103.0-x86_64.AppImage",
+    sha256: "fefc571382f090d65b1038ba36383222167d248ff9c9a54f6678aa21182a03ee",
+    size: 62_758_888,
+};
+
+const LINUX: bool = cfg!(target_os = "linux");
+
+/// Python 3.12 for this OS.
+pub const PYTHON: Pinned = if LINUX { PYTHON_LINUX } else { PYTHON_WINDOWS };
+/// FFmpeg with libsvtav1 for this OS.
+pub const FFMPEG: Pinned = if LINUX { FFMPEG_LINUX } else { FFMPEG_WINDOWS };
+/// MKVToolNix for this OS.
+pub const MKVTOOLNIX: Pinned = if LINUX {
+    MKVTOOLNIX_LINUX
+} else {
+    MKVTOOLNIX_WINDOWS
+};
+/// VapourSynth and its plugins for this OS.
+pub const VS_WHEELS: &[Wheel] = if LINUX {
+    VS_WHEELS_LINUX
+} else {
+    VS_WHEELS_WINDOWS
+};
+
+/// The same versions as [`VS_WHEELS_WINDOWS`], from PyPI's manylinux wheels.
+const VS_WHEELS_LINUX: &[Wheel] = &[
+    Wheel {
+        name: "vapoursynth",
+        version: "79",
+        sha256: "6f1e37f0ed8eb73e61c3c231fd7f7a0f7acfa893e98d026686e9c81e52c9ce06",
+    },
+    Wheel {
+        name: "vapoursynth-bestsource",
+        version: "21.0",
+        sha256: "14a932a0ae50e5f24bf73cabfb60ea61940def1d1c6ab0ba134ab9bfaeb077ee",
+    },
+    Wheel {
+        name: "vapoursynth-vivtc",
+        version: "2.0",
+        sha256: "ec5472da5a83253520cfa8f50975ddd3c6e368f2ded43e6e056acb48a10c3ce5",
+    },
+    Wheel {
+        name: "vapoursynth-descale",
+        version: "12",
+        sha256: "9969dca2a6feb7cd5ff2b60e9198aa529f3db02f49d5c88556b3fbcaa822f05d",
+    },
+    Wheel {
+        name: "vapoursynth-mvtools",
+        version: "29",
+        sha256: "ceee185fe4a6fd4058612823bfb93c4c64e981d661248108de99a6560553bc2a",
+    },
+    Wheel {
+        name: "vapoursynth-akarin",
+        version: "1.5.0",
+        sha256: "3e4473096d4fce9426e40ef7451e87bc96724c24982c82c7f9a268c3f1f875b8",
+    },
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn all() -> Vec<Pinned> {
-        let mut v = vec![PYTHON, FFMPEG, MKVTOOLNIX, HANDBRAKE, SEVEN_ZIP];
+        let mut v = vec![
+            PYTHON_WINDOWS,
+            PYTHON_LINUX,
+            FFMPEG_WINDOWS,
+            FFMPEG_LINUX,
+            MKVTOOLNIX_WINDOWS,
+            MKVTOOLNIX_LINUX,
+            HANDBRAKE,
+            SEVEN_ZIP,
+        ];
         v.extend_from_slice(VS_MLRT_CUDA);
         v.extend_from_slice(VS_MLRT_GENERIC_GPU);
         v
@@ -186,7 +272,7 @@ mod tests {
             let file = p.url.rsplit('/').next().unwrap().replace("%2B", "+");
             assert_eq!(file, p.name, "the URL downloads the named file");
         }
-        for w in VS_WHEELS {
+        for w in VS_WHEELS_WINDOWS.iter().chain(VS_WHEELS_LINUX) {
             assert!(crate::tools::fetch::is_sha256(w.sha256), "{}", w.name);
         }
         assert!(
@@ -216,6 +302,8 @@ mod tests {
             .map(|p| p.split(['=', '<']).next().unwrap())
             .collect();
         assert_eq!(VS_WHEELS.iter().map(|w| w.name).collect::<Vec<_>>(), names);
+        let versions = |w: &[Wheel]| w.iter().map(|w| (w.name, w.version)).collect::<Vec<_>>();
+        assert_eq!(versions(VS_WHEELS_WINDOWS), versions(VS_WHEELS_LINUX));
         assert_eq!(
             VS_WHEELS[0].version,
             crate::tools::vapoursynth::VS_VERSION_PIN.to_string()

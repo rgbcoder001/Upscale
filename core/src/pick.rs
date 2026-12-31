@@ -1,5 +1,6 @@
 //! `AutoPick`: one upscaler per show (a season folder or a movie), picked from what ffprobe
-//! says about a couple of its files. Tested on 2026-12-08 against DVD anime, cartoon DVDs, web and
+//! says about a couple of its files. Off unless the `AutoPick` setting is on: by default Anime
+//! (Topaz) uses Proteus for every source. Tested on 2026-12-08 against DVD anime, cartoon DVDs, web and
 //! VHS rips and old AMVs (see `docs/research/sd-upscaler-selection.md`; show names there and here
 //! are made up):
 //!

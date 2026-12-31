@@ -2,6 +2,8 @@
 
 *December 2026. This study is the basis for the 0.13.0 defaults: the Real-ESRGAN + waifu2x route, the Topaz Iris option, 1080p output for small sources, and the per-show `AutoPick`.*
 
+*Since then `AutoPick` is off by default and the Add sheet has no Upscaler menu: Anime (Topaz) uses Proteus for every source. `{"AutoPick": true}` in Advanced settings brings the per-show pick back.*
+
 *Show names in this paper and its charts are made up. Each stands for one real show, and the same name means the same show throughout.*
 
 ## Abstract
