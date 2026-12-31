@@ -8,10 +8,47 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use super::{env_dir, exe, find_exe};
 use crate::process::Runner;
 
-/// VapourSynth is pinned to R79: vs-mlrt's plugins still use VapourSynth's API 3, which R80
-/// removed (github.com/AmusementClub/vs-mlrt/issues/171). BestSource 22+ requires R80, so it
-/// is held below 22. Raise both once vs-mlrt publishes API 4 builds.
+/// The release with system tools (the script's way, and macOS), and the one vs-mlrt runs with.
+/// vs-mlrt's plugins use VapourSynth's API 3, which R80 removed, and its author doesn't plan to
+/// move (github.com/AmusementClub/vs-mlrt/issues/171). BestSource 22+ requires R80, so it is
+/// held below 22. In the private tools folder only vs-mlrt gets this set ([`VsEnv::Mlrt`]).
 pub const VS_VERSION_PIN: u32 = 79;
+
+/// The release in the private tools folder.
+pub const VS_VERSION: u32 = 83;
+
+/// The Pythons with VapourSynth in the private tools folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VsEnv {
+    /// For everything but vs-mlrt.
+    Main,
+    /// Windows, only for the profile that uses vs-mlrt.
+    Mlrt,
+}
+
+impl VsEnv {
+    /// Its folder under the tools folder.
+    pub fn folder(self) -> &'static str {
+        match self {
+            Self::Main => "python",
+            Self::Mlrt => "python-mlrt",
+        }
+    }
+
+    pub fn release(self) -> u32 {
+        match self {
+            Self::Main => VS_VERSION,
+            Self::Mlrt => VS_VERSION_PIN,
+        }
+    }
+
+    pub fn wheels(self) -> &'static [super::pins::Wheel] {
+        match self {
+            Self::Main => super::pins::VS_WHEELS,
+            Self::Mlrt => super::pins::VS_WHEELS_MLRT,
+        }
+    }
+}
 
 /// akarin provides the Expr filter vs-mlrt uses internally (e.g. in Real-CUGAN).
 pub const REQUIRED_PLUGINS: &[&str] = &["bs", "vivtc", "descale", "mv", "akarin"];

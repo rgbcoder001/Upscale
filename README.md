@@ -98,8 +98,8 @@ While `run` works, type `pause`, `resume`, `stop` (after the current file), `con
 ## Tools
 
 The app keeps every tool in a private folder (Settings → Tools folder, default
-`%APPDATA%\com.upscale.app\tools`): Python 3.12 (python-build-standalone) with VapourSynth R79
-and its plugins, vs-mlrt, BtbN FFmpeg, MKVToolNix portable, HandBrakeCLI and 7-Zip's `7zr.exe`.
+`%APPDATA%\com.upscale.app\tools`): Python 3.12 (python-build-standalone) with VapourSynth R83
+and its plugins, vs-mlrt (with a Python and VapourSynth R79 of its own, the newest its plugins work with), BtbN FFmpeg, MKVToolNix portable, HandBrakeCLI and 7-Zip's `7zr.exe`.
 They are downloaded on first use (about 4–5 GB, mostly vs-mlrt) and every file is checked
 against its SHA-256, with pip `--require-hashes` for the wheels. Nothing is installed system-wide.
 Each Upscale release installs exact, tested versions (`core/src/tools/pins.rs`), so every

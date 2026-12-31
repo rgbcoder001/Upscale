@@ -3,7 +3,8 @@
 //! and the user's own Python is never touched.
 //!
 //! ```text
-//! <tools>\python\          python-build-standalone 3.12 + VapourSynth R79 and plugins (pip)
+//! <tools>\python\          python-build-standalone 3.12 + VapourSynth and plugins (pip)
+//! <tools>\python-mlrt\     the same with VapourSynth R79, only for vs-mlrt
 //! <tools>\vs-mlrt\         vs-mlrt (cuda or vk)
 //! <tools>\ffmpeg\          BtbN FFmpeg (ffmpeg, ffprobe, libsvtav1)
 //! <tools>\mkvtoolnix\      MKVToolNix portable
@@ -19,7 +20,7 @@ use serde_json::Value;
 
 use super::install::Installer;
 use super::pins::{self, Pinned, Wheel};
-use super::vapoursynth::{DEBAND_PACKAGES, VS_VERSION_PIN};
+use super::vapoursynth::{DEBAND_PACKAGES, VsEnv};
 use super::{exe, find_file};
 use crate::{Error, Result};
 
@@ -42,8 +43,8 @@ fn existing(p: PathBuf) -> Option<PathBuf> {
     p.is_file().then_some(p)
 }
 
-pub fn python_exe(tools: &Path) -> PathBuf {
-    let root = tools.join("python");
+pub fn python_exe(tools: &Path, env: VsEnv) -> PathBuf {
+    let root = tools.join(env.folder());
     if cfg!(windows) {
         root.join(exe("python"))
     } else {
@@ -53,8 +54,8 @@ pub fn python_exe(tools: &Path) -> PathBuf {
 
 /// The real vspipe inside the VapourSynth package. pip's `Scriptsspipe.exe` is a launcher
 /// with the Python path baked in, so it stops working when the tools folder moves.
-pub fn vspipe_exe(tools: &Path) -> PathBuf {
-    let root = tools.join("python");
+pub fn vspipe_exe(tools: &Path, env: VsEnv) -> PathBuf {
+    let root = tools.join(env.folder());
     let lib = if cfg!(windows) {
         root.join("Lib")
     } else {
@@ -68,8 +69,8 @@ pub fn vspipe_exe(tools: &Path) -> PathBuf {
 pub fn locate(tools: &Path) -> Located {
     let ffmpeg = find_file(&tools.join("ffmpeg"), &exe("ffmpeg"));
     Located {
-        python: existing(python_exe(tools)),
-        vspipe: existing(vspipe_exe(tools)),
+        python: existing(python_exe(tools, VsEnv::Main)),
+        vspipe: existing(vspipe_exe(tools, VsEnv::Main)),
         ffprobe: ffmpeg
             .as_deref()
             .and_then(Path::parent)
@@ -209,8 +210,8 @@ pub fn init_7zr(inst: &Installer) -> Result<PathBuf> {
     Ok(exe)
 }
 
-/// Python 3.12 from python-build-standalone, in `<tools>\python`.
-pub fn init_python(inst: &Installer) -> Result<PathBuf> {
+/// Python 3.12 from python-build-standalone, in the folder of `env`.
+pub fn init_python(inst: &Installer, env: VsEnv) -> Result<PathBuf> {
     // The archive holds a top-level python\ folder
     let exe_name = if cfg!(windows) {
         exe("python")
@@ -220,13 +221,13 @@ pub fn init_python(inst: &Installer) -> Result<PathBuf> {
     let python = ensure_pinned(
         inst,
         &pins::PYTHON,
-        "python",
+        env.folder(),
         &exe_name,
         Some("python"),
         "Python",
     )?;
     // `find_file` searches below the folder; the interpreter is the one at its top
-    let top = python_exe(&inst.tools_dir);
+    let top = python_exe(&inst.tools_dir, env);
     Ok(if top.is_file() { top } else { python })
 }
 
@@ -350,15 +351,15 @@ fn configure_vapoursynth(inst: &Installer, python: &Path) {
     let _ = inst.runner.output(python, &args);
 }
 
-/// VapourSynth and its plugins at their pinned versions ([`pins::VS_WHEELS`]).
-pub fn install_vapoursynth(inst: &Installer, python: &Path) -> Result<()> {
-    debug_assert_eq!(pins::VS_WHEELS[0].version, VS_VERSION_PIN.to_string());
-    if wheels_current(&installed_wheels(inst, python), pins::VS_WHEELS) {
+/// VapourSynth and its plugins at their pinned versions ([`VsEnv::wheels`]).
+pub fn install_vapoursynth(inst: &Installer, python: &Path, env: VsEnv) -> Result<()> {
+    if wheels_current(&installed_wheels(inst, python), env.wheels()) {
         // They may still not be set up here, e.g. after the tools folder was moved
         configure_vapoursynth(inst, python);
         return Ok(());
     }
-    let wheels: Vec<(String, String, String)> = pins::VS_WHEELS
+    let wheels: Vec<(String, String, String)> = env
+        .wheels()
         .iter()
         .map(|w| (w.name.into(), w.version.into(), w.sha256.into()))
         .collect();
@@ -432,8 +433,12 @@ mod tests {
         let t = dir.path();
         // The executables' names on this OS (`ffmpeg.exe` on Windows, `ffmpeg` elsewhere)
         for f in [
-            python_exe(Path::new("")).to_string_lossy().into_owned(),
-            vspipe_exe(Path::new("")).to_string_lossy().into_owned(),
+            python_exe(Path::new(""), VsEnv::Main)
+                .to_string_lossy()
+                .into_owned(),
+            vspipe_exe(Path::new(""), VsEnv::Main)
+                .to_string_lossy()
+                .into_owned(),
             format!("ffmpeg/ffmpeg-n9.0/bin/{}", exe("ffmpeg")),
             format!("ffmpeg/ffmpeg-n9.0/bin/{}", exe("ffprobe")),
             format!("mkvtoolnix/mkvtoolnix/{}", exe("mkvmerge")),
@@ -513,9 +518,9 @@ mod tests {
         .iter()
         .map(|l| l.to_ascii_lowercase().replace('_', "-"))
         .collect();
-        assert!(wheels_current(&installed, pins::VS_WHEELS));
+        assert!(wheels_current(&installed, pins::VS_WHEELS_MLRT));
         assert!(
-            !wheels_current(&installed[1..], pins::VS_WHEELS),
+            !wheels_current(&installed[1..], pins::VS_WHEELS_MLRT),
             "VapourSynth itself is missing"
         );
         let older: Vec<String> = installed
@@ -523,7 +528,7 @@ mod tests {
             .map(|l| l.replace("akarin==1.5.0", "akarin==1.4.0"))
             .collect();
         assert!(
-            !wheels_current(&older, pins::VS_WHEELS),
+            !wheels_current(&older, pins::VS_WHEELS_MLRT),
             "a plugin at another version"
         );
     }

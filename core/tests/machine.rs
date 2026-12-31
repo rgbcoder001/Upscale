@@ -21,7 +21,7 @@ fn vs_mlrt_selftest() {
             .find(|r| r.name == name && r.ok)
             .and_then(|r| r.path.clone())
     };
-    let vspipe = path("VapourSynth").expect("VapourSynth R79 with plugins");
+    let vspipe = path("VapourSynth").expect("VapourSynth with plugins");
     let mlrt_dir = path("vs-mlrt").expect("vs-mlrt in the tools folder");
     let vpy = find_scripts_dir()
         .expect("resources/scripts")

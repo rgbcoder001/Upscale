@@ -25,7 +25,7 @@ pub const SD_BLEND: f64 = 0.3;
 pub const DEFAULT_SVT_PARAMS: &str = "enable-qm=1:qm-min=0:chroma-qm-min=4:enable-variance-boost=1:variance-boost-strength=3:adaptive-film-grain=1:film-grain=2";
 /// The live-action settings, used with CRF 14 and the SSIM tune.
 pub const LIVE_SVT_PARAMS: &str = "enable-qm=1:qm-min=2:chroma-qm-min=8:qp-scale-compress-strength=1:variance-boost-strength=2:adaptive-film-grain=1:film-grain=4";
-/// HandBrakeCLI's SVT-AV1 tunes (`--encoder-tune-list svt_av1_10bit`, HandBrake 1.11.2).
+/// HandBrakeCLI's SVT-AV1 tunes (`--encoder-tune-list svt_av1_10bit`, HandBrake 1.12.0).
 const TUNES: &[&str] = &["", "vq", "psnr", "ssim", "iq", "ms-ssim", "fastdecode"];
 
 /// Keys allowed in `upscale-settings.json` (`$allowedSettings`).
